@@ -1,114 +1,156 @@
-/** Case-insensitive name comparator for folder nodes. */
+/** Normalize ObjectIds, populated refs, and already-serialized ids for lookup. */
+export function normalizeFolderId(value) {
+  if (value == null || value === '') return null;
+  if (typeof value === 'object') {
+    return normalizeFolderId(value._id ?? value.id ?? null);
+  }
+  return String(value);
+}
+
 function compareFolderByName(a, b) {
+  const systemOrder = { root: 0, uncategorized: 1 };
+  const systemDifference = (systemOrder[a.folder?.systemType] ?? 2) - (systemOrder[b.folder?.systemType] ?? 2);
+  if (systemDifference) return systemDifference;
   const nameA = (a.folder?.name ?? '').toString().toLowerCase();
   const nameB = (b.folder?.name ?? '').toString().toLowerCase();
   return nameA.localeCompare(nameB, undefined, { sensitivity: 'base' });
 }
 
 /**
- * Sort a level of nodes by name and recurse into children so every level is sorted.
- */
-function sortTreeByName(nodes) {
-  if (!Array.isArray(nodes) || nodes.length === 0) return;
-  nodes.sort(compareFolderByName);
-  nodes.forEach((n) => {
-    if (Array.isArray(n.children) && n.children.length > 0) sortTreeByName(n.children);
-  });
-}
-
-/**
- * Build a tree from flat folders (with parentId).
- * Returns array of { folder, children } where children are nested. Sorted by name at every level (root and all subfolders).
+ * Build a sorted tree from flat folder records. Orphaned parents become roots;
+ * malformed cycles are broken deterministically so every folder remains usable.
  */
 export function buildFolderTree(folders) {
-  const list = Array.isArray(folders) ? [...folders] : [];
-  const byId = new Map(list.map((f) => [f._id, { folder: f, children: [] }]));
-  const roots = [];
-  list.forEach((f) => {
-    const node = byId.get(f._id);
-    const parentId = f.parentId && (typeof f.parentId === 'object' ? f.parentId._id : f.parentId);
-    if (!parentId) {
-      roots.push(node);
-    } else {
-      const parent = byId.get(parentId);
-      if (parent) parent.children.push(node);
-      else roots.push(node);
+  const list = Array.isArray(folders) ? folders : [];
+  const nodes = list
+    .filter((folder) => normalizeFolderId(folder?._id ?? folder?.id))
+    .map((folder) => ({ folder, id: normalizeFolderId(folder._id ?? folder.id), children: [] }));
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const parentById = new Map();
+
+  for (const node of nodes) {
+    const parentId = normalizeFolderId(node.folder.parentId);
+    parentById.set(node.id, parentId && byId.has(parentId) && parentId !== node.id ? parentId : null);
+  }
+
+  const state = new Map();
+  for (const start of nodes) {
+    if (state.get(start.id) === 2) continue;
+    const path = [];
+    let current = start;
+    while (current && state.get(current.id) !== 2 && state.get(current.id) !== 1) {
+      state.set(current.id, 1);
+      path.push(current);
+      current = byId.get(parentById.get(current.id)) || null;
     }
-  });
-  sortTreeByName(roots);
+
+    if (current && state.get(current.id) === 1) {
+      const cycleStart = path.findIndex((node) => node.id === current.id);
+      const cycleRoot = path
+        .slice(cycleStart)
+        .sort((a, b) => a.id.localeCompare(b.id))[0];
+      if (cycleRoot) parentById.set(cycleRoot.id, null);
+    }
+    path.forEach((node) => state.set(node.id, 2));
+  }
+
+  const roots = [];
+  for (const node of nodes) {
+    const parentId = parentById.get(node.id);
+    const parent = parentId ? byId.get(parentId) : null;
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+  }
+
+  const levels = [roots];
+  while (levels.length) {
+    const level = levels.pop();
+    level.sort(compareFolderByName);
+    for (const node of level) {
+      if (node.children.length) levels.push(node.children);
+    }
+  }
   return roots;
 }
 
-const MAX_FOLDER_DEPTH = 2;
-
-/**
- * Flatten tree for parent dropdown: [{ id, name, depth }].
- * Only includes folders up to depth maxDepth - 2 so new folder can be at most depth maxDepth - 1 (0-indexed).
- * For 2-level hierarchy: maxDepth 2 → include depth 0 only (new folder can be at 0 or 1).
- */
-export function flattenFolderTreeForSelect(tree, depth = 0, maxDepth = MAX_FOLDER_DEPTH) {
+/** Return all folder options, including full paths and depth for indentation. */
+export function flattenFolderTreeForSelect(tree) {
   const result = [];
-  const maxParentDepth = maxDepth - 2;
-  tree.forEach((node) => {
-    if (depth <= maxParentDepth) result.push({ id: node.folder._id, name: node.folder.name, depth });
-    if (node.children && node.children.length > 0 && depth + 1 < maxDepth) {
-      result.push(...flattenFolderTreeForSelect(node.children, depth + 1, maxDepth));
-    }
-  });
+  const stack = (Array.isArray(tree) ? tree : [])
+    .slice()
+    .reverse()
+    .map((node) => ({ node, depth: 0, path: [] }));
+
+  while (stack.length) {
+    const { node, depth, path } = stack.pop();
+    const id = normalizeFolderId(node.folder?._id ?? node.folder?.id);
+    const name = node.folder?.name ?? '';
+    const nextPath = [...path, name];
+    result.push({ id, name, depth, path: nextPath });
+    (node.children || []).slice().reverse().forEach((child) => {
+      stack.push({ node: child, depth: depth + 1, path: nextPath });
+    });
+  }
   return result;
 }
 
-/**
- * Max folder depth for display (2 levels: root, subfolder).
- */
-export function getMaxFolderDepth() {
-  return MAX_FOLDER_DEPTH;
-}
-
-/**
- * Flatten tree to folder array in tree order (for display).
- */
+/** Flatten a tree to folder records in stable depth-first display order. */
 export function getFoldersInTreeOrder(folders) {
   const tree = buildFolderTree(folders);
   const result = [];
-  function walk(nodes) {
-    nodes.forEach((node) => {
-      result.push(node.folder);
-      if (node.children?.length) walk(node.children);
-    });
+  const stack = tree.slice().reverse();
+  while (stack.length) {
+    const node = stack.pop();
+    result.push(node.folder);
+    (node.children || []).slice().reverse().forEach((child) => stack.push(child));
   }
-  walk(tree);
   return result;
 }
 
-/**
- * Find a node in the tree by folder id (searches all levels).
- */
-function findNodeInTree(nodes, folderId) {
-  if (!Array.isArray(nodes)) return null;
-  for (const node of nodes) {
-    if (node.folder?._id === folderId) return node;
-    const found = findNodeInTree(node.children, folderId);
-    if (found) return found;
+/** Return the root-to-folder path for a folder id. */
+export function getFolderPath(folders, folderId) {
+  const byId = new Map(
+    (Array.isArray(folders) ? folders : []).map((folder) => [
+      normalizeFolderId(folder?._id ?? folder?.id),
+      folder,
+    ]),
+  );
+  const path = [];
+  const seen = new Set();
+  let currentId = normalizeFolderId(folderId);
+
+  while (currentId && byId.has(currentId) && !seen.has(currentId)) {
+    seen.add(currentId);
+    const folder = byId.get(currentId);
+    path.push(folder);
+    currentId = normalizeFolderId(folder.parentId);
   }
-  return null;
+  return path.reverse();
 }
 
-/**
- * Collect folder id and all descendant folder ids for cascading selection.
- * Returns [folderId, ...descendantIds].
- */
+/** Collect a folder id and every descendant id without recursion. */
 export function getFolderIdAndDescendantIds(tree, folderId) {
-  const node = findNodeInTree(tree, folderId);
-  if (!node) return [folderId];
-  const ids = [folderId];
-  function collect(nodes) {
-    if (!Array.isArray(nodes)) return;
-    nodes.forEach((n) => {
-      if (n.folder?._id) ids.push(n.folder._id);
-      collect(n.children);
-    });
+  const targetId = normalizeFolderId(folderId);
+  const stack = (Array.isArray(tree) ? tree : []).slice().reverse();
+  const visited = new Set();
+
+  while (stack.length) {
+    const node = stack.pop();
+    const id = normalizeFolderId(node.folder?._id ?? node.folder?.id);
+    if (id === targetId) {
+      const descendants = [];
+      const pending = [node];
+      while (pending.length) {
+        const current = pending.pop();
+        const currentId = normalizeFolderId(current.folder?._id ?? current.folder?.id);
+        if (!currentId || visited.has(currentId)) continue;
+        visited.add(currentId);
+        descendants.push(currentId);
+        (current.children || []).slice().reverse().forEach((child) => pending.push(child));
+      }
+      return descendants;
+    }
+    (node.children || []).slice().reverse().forEach((child) => stack.push(child));
   }
-  collect(node.children);
-  return ids;
+  return targetId ? [targetId] : [];
 }

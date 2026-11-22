@@ -15,6 +15,7 @@ import { getResourceType, destroyCloudinaryAsset } from '../lib/cloudinaryNotes.
 import { getUsedStorageBytes } from '../lib/storageHelper.js';
 import { fetchDriveStream, extractDriveFileId } from '../lib/driveHelper.js';
 import { sanitizeFilenameForHeader } from '../lib/http.js';
+import { activeNoteFilter, approvedCommunityNoteFilter } from '../lib/noteVisibility.js';
 
 const DEFAULT_STORAGE_LIMIT_BYTES = 50 * 1024 * 1024; // 50 MB
 
@@ -376,13 +377,10 @@ router.delete('/community-spaces/:id', async (req, res) => {
     const affectedNoteIds = affectedNotes.map((n) => n._id);
 
     await CommunitySpace.findByIdAndDelete(req.params.id);
-    // Unlink notes from the deleted space. Also reset isPublic — /contribute
-    // force-sets it to true only for the note's life inside a community
-    // space, so without this the note stays fully public forever after its
-    // space is gone, even though the owner never made that choice themselves.
+    // Unlink notes from the deleted space while preserving owner/admin grants.
     await Note.updateMany(
       { communitySpaceId: req.params.id },
-      { $set: { status: 'approved', communitySpaceId: null, communityTopic: null, isPublic: false } }
+      { $set: { status: 'approved', communitySpaceId: null, communityTopic: null } }
     );
     // Their comment threads no longer have a reachable community context.
     if (affectedNoteIds.length) {
@@ -396,7 +394,7 @@ router.delete('/community-spaces/:id', async (req, res) => {
 
 router.get('/community-spaces/:id/notes', async (req, res) => {
   try {
-    const notes = await Note.find({ communitySpaceId: req.params.id, status: 'approved' })
+    const notes = await Note.find(approvedCommunityNoteFilter({ communitySpaceId: req.params.id }))
       .populate('userId', 'name email')
       .sort({ createdAt: -1 })
       .lean();
@@ -410,7 +408,7 @@ router.get('/community-spaces/:id/notes', async (req, res) => {
 
 router.get('/community-requests', async (req, res) => {
   try {
-    const pendingNotes = await Note.find({ status: 'pending' })
+    const pendingNotes = await Note.find(activeNoteFilter({ status: 'pending', communitySpaceId: { $ne: null } }))
       .populate('userId', 'name email')
       .populate('communitySpaceId', 'name code')
       .sort({ createdAt: -1 })

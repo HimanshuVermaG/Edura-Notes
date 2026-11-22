@@ -40,9 +40,9 @@ A full-stack notes app where users sign in with Google (or email/password), orga
 ## Main features
 
 - **Google or email sign-in** – JWT-based session; `ADMIN_EMAIL` auto-promotes a matching account to admin on any sign-in method.
-- **Dashboard (signed-in home)** – Browse notes by folder, search, notes grouped by folder/uncategorized.
-- **Manage** – Upload PDF/images (max 10 MB) or attach a **Google Drive link** instead of a file; create/edit folders (2 levels); set public/private; bulk move/delete/visibility actions; **Trash** (soft-delete with 30-day auto-purge, restore, or purge immediately).
-- **Folders** – Two-level (root + subfolder); filter notes by folder; sidebar on Dashboard and Manage.
+- **My Files (signed-in home)** – Browse the Root and Uncategorized directories, follow nested folders with breadcrumbs, and search notes and folders.
+- **Manage** – Upload PDF/images (max 10 MB) or attach a **Google Drive link** instead of a file; browse nested folders with breadcrumbs, create/rename/move folders, and manage notes; set public/private; bulk move/delete/visibility actions; **Trash** (soft-delete with 30-day auto-purge, restore, or purge immediately).
+- **Folders** – Nested parent/child folders with no fixed depth cap. Each user has a permanent top-level `Root` directory and a separate top-level `Uncategorized` folder. New folders default under `Root`; uploads without a selected destination go to `Uncategorized`. The My Files sidebar follows the open folder with breadcrumbs and immediate child folders.
 - **Secure note viewer** – PDF/images in-app; no copy, no print, no drag; lazy-loaded PDF pages; PDF.js worker served from app origin.
 - **Community** – Subject-based spaces (e.g. by topic/category) that users can join/leave; browse notes grouped by topic; **contribute** an existing personal note to a space (goes to `pending` review) or **remove** it back to personal-only; upvote/downvote and comment on community notes; Top Contributors leaderboard.
 - **UGC NET Score Calculator** (`/score-calculator`) – Upload a saved NTA Response Sheet + Answer Key (`.html`/`.htm` or `.mht`/`.mhtml` — both "Webpage, HTML only" and "Webpage, Single File" browser save options work), get an instant score with configurable marking scheme, section-wise breakdown, and a searchable/filterable question-wise table with CSV export and print. Runs entirely client-side — nothing is uploaded to the server.
@@ -109,7 +109,7 @@ All routes are defined in `client/src/App.jsx`. Protected routes use `ProtectedR
 
 - **Community** (`client/src/pages/Community.jsx`) – Homepage grid of spaces (search, category filter, joined vs. discover, Top Contributors) or a space's detail view (topics sidebar, note feed, join/leave, contribute) depending on `?space=`/`?note=` query params. Notes open in a full-screen `SecureNoteModal` with comments. Voting and bookmarking (bookmarks are local-only, stored in `localStorage`) happen inline on each note card. Data from `GET /api/community-spaces` + `GET /api/community-spaces/top-contributors`.
 - **ScoreCalculator** (`client/src/pages/ScoreCalculator.jsx`) – Upload panel (two dropzones + marking-scheme settings) → parses the saved NTA HTML client-side (`client/src/utils/scoreCalculatorEngine.js`) → renders Candidate Details, a Score Summary (stat tiles + status-colored breakdown bar), Section-wise Breakdown table, and a searchable/filterable Question-wise Detail table with CSV export and print. No backend calls.
-- **Dashboard** (`client/src/pages/Dashboard.jsx`) – FolderList sidebar (readOnly), search (button + Enter), notes grouped by folder/uncategorized, NoteCard view-only.
+- **My Files** (`client/src/pages/Dashboard.jsx`) – Drive-style folder navigator with breadcrumbs and immediate child folders, global search, folder-scoped notes, and view-only NoteCards.
 - **Manage** (`client/src/pages/Manage.jsx`) – Storage card; upload form (dropzone or Drive-link mode); folder sidebar (editable); notes grid/list with sort, view mode, pagination; bulk-select mode (move/delete/visibility); Trash panel (restore, purge, empty).
 - **EditNote** – Title, description, folder, visibility, and either replace the file or switch to/from a Drive link; Save/Cancel/Delete.
 - **FullScreenPdfView / PublicNoteView / AdminNoteView** – Full-screen `SecureNoteViewer` with zoom, no context menu/drag; pages render lazily via `IntersectionObserver`.
@@ -241,13 +241,13 @@ For detailed instructions on deploying the server (Vercel/Railway/Render) and cl
 - **Edit / replace file / switch to a Drive link:** `PUT /api/notes/:id`.
 - **Soft-delete / Trash:** `DELETE /api/notes/:id` moves a note to trash (`deletedAt` set); `GET /api/notes/trash/list`, `PUT /api/notes/trash/restore/:id`, `DELETE /api/notes/trash/purge/:id`, `POST /api/notes/trash/empty`. Trash auto-purges anything older than 30 days on next `trash/list` fetch. **Note:** `POST /api/notes/bulk-delete` (used by Manage's bulk actions) hard-deletes directly and bypasses trash — this is an intentional shortcut in the current implementation, not a bug to "fix" without checking with whoever relies on that bulk behavior.
 - **Bulk actions:** `POST /api/notes/bulk-delete`, `PUT /api/notes/bulk-move`, `PUT /api/notes/bulk-visibility`.
-- **Folders:** `GET/POST/PUT/DELETE /api/folders` (auth). Two-level hierarchy.
+- **Folders:** `GET/POST/PUT/DELETE /api/folders` (auth). Unlimited nesting; omitted folder parents default to `Root`. On first access, legacy top-level folders move under `Root` and unfiled notes move to `Uncategorized`.
 
 ### Community
 
 - **Browse:** `GET /api/community-spaces` (no auth) returns every space with notes grouped by topic (plus an auto-generated "Other" bucket for unmatched topics).
 - **Join/leave:** `POST /api/community-spaces/:id/toggle-join` (auth).
-- **Contribute / remove a note:** `PUT /api/notes/:id/contribute` (sets `communitySpaceId`/`communityTopic`, `status: 'pending'`, `isPublic: true`) and `PUT /api/notes/:id/uncontribute` (unlinks, `status: 'approved'`).
+- **Contribute / remove a note:** `PUT /api/notes/:id/contribute` sets `communitySpaceId`/`communityTopic` and `status: 'pending'` without changing the owner's public setting. Community review controls Community visibility; an existing `isPublic` or admin `listedOnExplore` grant remains independent. `PUT /api/notes/:id/uncontribute` unlinks the note and sets `status: 'approved'` while preserving those grants.
 - **Voting:** `POST /api/community-spaces/vote` (`{ noteId, value: 1|-1|0 }`), stored as a `votes` array on `Note`.
 - **Comments:** `GET/POST /api/community-spaces/notes/:noteId/comments`, `DELETE /api/community-spaces/comments/:id` (own comment, or any comment if admin).
 - **Admin curation:** space/category CRUD and pending-contribution review all live under `/api/admin/*` (see [API reference](#api-reference)) — the member-facing `communityRoutes.js` never creates/deletes spaces or approves contributions.
@@ -262,7 +262,7 @@ For detailed instructions on deploying the server (Vercel/Railway/Render) and cl
 
 - **Explore notes/users:** `GET /api/public/explore/notes`, `GET /api/public/explore/users` — admin-curated only (`listedOnExplore` / `profileListedOnExplore`).
 - **Public profile:** `GET /api/public/profile/:userId` — visible if the user has any public/listed/community-approved note, or an admin set `profileListedOnExplore`. Includes computed contributor badges.
-- **Public note:** `GET /api/public/notes/:id` and `.../file` — visible if `isPublic`, `listedOnExplore`, or approved-community.
+- **Public note:** `GET /api/public/notes/:id` and `.../file` — active notes are visible if `isPublic`, `listedOnExplore`, or approved-community. Trashed notes are hidden through normal read routes until restored.
 
 ### Admin
 
@@ -351,6 +351,7 @@ Notes Handling/
 |--------|--------|-------------|
 | dev | `npm run dev` | Start server with `--watch` |
 | start | `npm start` | Start server (production) |
+| test | `npm test` | Run isolated note-visibility API tests (requires `mongod` on `PATH`) |
 | seed:admin | `npm run seed:admin` | Create/update admin user (uses `ADMIN_EMAIL`) |
 | seed:demo | `npm run seed:demo` | Create demo user (see script) |
 

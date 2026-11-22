@@ -1,15 +1,15 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import Layout from '../components/Layout';
-import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { api, apiForm } from '../api/client';
-import FolderList from '../components/FolderList';
+import ManageFolderBrowser from '../components/ManageFolderBrowser';
 import FolderTreeSelect from '../components/FolderTreeSelect';
 import NoteCard from '../components/NoteCard';
 import ViewModeToggle from '../components/ViewModeToggle';
 import SortBySelect from '../components/SortBySelect';
 import { sortNotes } from '../utils/sortNotes';
-import { getFoldersInTreeOrder } from '../utils/folderTree';
+import { getFolderPath, normalizeFolderId } from '../utils/folderTree';
 import { isValidDriveLink } from '../utils/driveLink';
 import { useSeo } from '../utils/seo';
 
@@ -17,15 +17,17 @@ const NOTES_PAGE_SIZES = [10, 20, 50, 100];
 
 export default function Manage() {
   useSeo({ title: 'Manage Notes', canonicalPath: '/manage', noindex: true });
-  const { user } = useAuth();
   const { addToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const currentFolderId = searchParams.get('folderId');
+  const allNotesView = searchParams.get('view') === 'all';
   const [folders, setFolders] = useState([]);
+  const uncategorizedFolderId = folders.find((folder) => folder.systemType === 'uncategorized')?._id || '';
   const [notes, setNotes] = useState([]);
   const [notesTotal, setNotesTotal] = useState(0);
   const [notesPage, setNotesPage] = useState(1);
   const [notesLimit, setNotesLimit] = useState(10);
   const [loading, setLoading] = useState(true);
-  const [selectedFolderIds, setSelectedFolderIds] = useState(() => new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [viewMode, setViewModeState] = useState(() => localStorage.getItem('nh-viewMode') || 'grid');
@@ -82,18 +84,32 @@ export default function Manage() {
   const notesUrl = useMemo(() => {
     const searchQ = searchQuery.trim();
     const searchPart = searchQ ? `search=${encodeURIComponent(searchQ)}` : '';
-    const foldersUrl = searchQ ? `/folders?search=${encodeURIComponent(searchQ)}` : '/folders';
+    const foldersUrl = '/folders';
     const pageLimit = `page=${notesPage}&limit=${notesLimit}`;
-    if (selectedFolderIds.size === 0) {
-      const notes = searchPart ? `/notes?${pageLimit}&${searchPart}` : `/notes?${pageLimit}`;
-      return { notes, folders: foldersUrl };
+    const folderPart = searchQ || allNotesView || !currentFolderId
+      ? ''
+      : `&folderId=${encodeURIComponent(currentFolderId || 'null')}`;
+    return {
+      notes: searchQ || allNotesView || currentFolderId
+        ? `/notes?${pageLimit}${folderPart}${searchPart ? `&${searchPart}` : ''}`
+        : null,
+      folders: foldersUrl,
+    };
+  }, [currentFolderId, allNotesView, searchQuery, notesPage, notesLimit]);
+
+  const navigateFolder = useCallback((folderId, options = {}) => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('folderId');
+    next.delete('view');
+    if (options.viewAll) next.set('view', 'all');
+    else if (folderId) next.set('folderId', String(folderId));
+    setSearchParams(next);
+    setNotesPage(1);
+    if (options.clearSearch) {
+      setSearchQuery('');
+      setSearchInput('');
     }
-    const ids = Array.from(selectedFolderIds).map((id) => (id === 'uncategorized' ? 'null' : id)).join(',');
-    const notes = searchPart
-      ? `/notes?${pageLimit}&folderIds=${encodeURIComponent(ids)}&${searchPart}`
-      : `/notes?${pageLimit}&folderIds=${encodeURIComponent(ids)}`;
-    return { notes, folders: foldersUrl };
-  }, [selectedFolderIds, searchQuery, notesPage, notesLimit]);
+  }, [searchParams, setSearchParams]);
 
   // Guards against a slower, stale request (e.g. from a filter that's since
   // changed again) overwriting the results of a newer one that resolved
@@ -104,13 +120,14 @@ export default function Manage() {
     const seq = ++loadDataSeqRef.current;
     setLoading(true);
     try {
-      const [foldersRes, notesRes, storageRes] = await Promise.all([
+      const [foldersRes, storageRes] = await Promise.all([
         api(notesUrl.folders),
-        api(notesUrl.notes),
         api('/notes/storage').catch(() => ({ usedBytes: 0, limitBytes: 50 * 1024 * 1024 })),
       ]);
       if (loadDataSeqRef.current !== seq) return;
       setFolders(foldersRes);
+      const notesRes = notesUrl.notes ? await api(notesUrl.notes) : { notes: [], total: 0 };
+      if (loadDataSeqRef.current !== seq) return;
       const notesList = Array.isArray(notesRes) ? notesRes : notesRes?.notes ?? [];
       const total = Array.isArray(notesRes) ? notesRes.length : notesRes?.total ?? 0;
       setNotes(notesList);
@@ -143,9 +160,18 @@ export default function Manage() {
   useEffect(() => {
     if (folders.length === 0) return;
     const stillExists = (id) => !id || folders.some((f) => f._id === id);
-    if (!stillExists(uploadFolderId)) setUploadFolderId('');
-    if (!stillExists(bulkMoveFolderId)) setBulkMoveFolderId('');
-  }, [folders, uploadFolderId, bulkMoveFolderId]);
+    if (!stillExists(uploadFolderId)) setUploadFolderId(currentFolderId || uncategorizedFolderId);
+    if (!stillExists(bulkMoveFolderId)) setBulkMoveFolderId(uncategorizedFolderId);
+  }, [folders, uploadFolderId, bulkMoveFolderId, currentFolderId, uncategorizedFolderId]);
+
+  useEffect(() => {
+    if (loading || !currentFolderId || folders.some((folder) => String(folder._id) === currentFolderId)) return;
+    navigateFolder(null);
+  }, [folders, currentFolderId, loading, navigateFolder]);
+
+  useEffect(() => {
+    setUploadFolderId(currentFolderId || uncategorizedFolderId);
+  }, [currentFolderId, uncategorizedFolderId]);
 
   const loadTrash = useCallback(async () => {
     setLoadingTrash(true);
@@ -225,7 +251,7 @@ export default function Manage() {
       setUploadFile(null);
       setUploadDriveLink('');
       setUploadMode('file');
-      setUploadFolderId('');
+      setUploadFolderId(currentFolderId || uncategorizedFolderId);
       setUploadIsPublic(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
       setNotesPage(1);
@@ -269,7 +295,7 @@ export default function Manage() {
     setUploadMode('file');
     setUploadTitle('');
     setUploadDescription('');
-    setUploadFolderId('');
+    setUploadFolderId(currentFolderId || uncategorizedFolderId);
     setUploadIsPublic(false);
     setUploadError('');
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -277,12 +303,6 @@ export default function Manage() {
 
   const sortedNotes = useMemo(() => sortNotes(notes, folders, sortBy), [notes, folders, sortBy]);
 
-  const notesByFolder = (folderId) => {
-    if (folderId === null) return sortedNotes.filter((n) => !n.folderId);
-    return sortedNotes.filter((n) => n.folderId === folderId);
-  };
-
-  const allNotesShown = selectedFolderIds.size === 0;
   const isList = viewMode === 'list';
 
   const toggleBulkSelect = (noteId) => {
@@ -347,46 +367,40 @@ export default function Manage() {
       </div>
     );
 
-  const foldersInOrder = useMemo(() => getFoldersInTreeOrder(folders), [folders]);
-
   const notesTotalPages = Math.max(1, Math.ceil(notesTotal / notesLimit));
   const notesStart = notesTotal === 0 ? 0 : (notesPage - 1) * notesLimit + 1;
   const notesEnd = Math.min(notesPage * notesLimit, notesTotal);
-
-  const handleFolderSelectionChange = (ids) => {
-    setSelectedFolderIds(ids);
-    setNotesPage(1);
-  };
 
   const handleSearchClick = () => {
     setSearchQuery(searchInput);
     setNotesPage(1);
   };
 
-  const headingLabel = allNotesShown
-    ? 'All Notes'
-    : selectedFolderIds.size === 1 && selectedFolderIds.has('uncategorized')
-      ? 'Uncategorized'
-      : selectedFolderIds.size === 1
-        ? folders.find((f) => f._id === Array.from(selectedFolderIds)[0])?.name || 'Notes'
-        : `${selectedFolderIds.size} categories`;
+  const currentFolderPath = getFolderPath(folders, currentFolderId);
+  const headingLabel = searchQuery.trim()
+    ? 'Search results'
+    : allNotesView
+      ? 'All Notes'
+      : currentFolderPath.length
+        ? currentFolderPath[currentFolderPath.length - 1].name
+        : 'My Files';
+  const matchingFolders = searchQuery.trim()
+    ? folders.filter((folder) => folder.name?.toLocaleLowerCase().includes(searchQuery.trim().toLocaleLowerCase()))
+    : allNotesView
+      ? folders.filter((folder) => !normalizeFolderId(folder.parentId))
+      : folders.filter((folder) => normalizeFolderId(folder.parentId) === normalizeFolderId(currentFolderId));
+  const getNoteFolderLabel = (note) => {
+    const noteFolderId = normalizeFolderId(note.folderId);
+    return noteFolderId ? getFolderPath(folders, noteFolderId).map((folder) => folder.name).join(' / ') : 'Uncategorized';
+  };
 
   return (
     <Layout>
-      <div className="app-with-sidebar">
-        <aside className="categories-sidebar">
-          <FolderList
-            folders={folders}
-            selectedFolderIds={selectedFolderIds}
-            onSelectionChange={setSelectedFolderIds}
-            onFoldersChange={loadData}
-            readOnly={false}
-          />
-        </aside>
+      <div className="app-with-sidebar manage-page-shell">
         <main className="categories-main">
           <h1 className="edura-section-title">Manage Notes &amp; Folders</h1>
           <p className="edura-section-subtitle mb-4">
-            Upload, edit, delete, and organize your notes and folders. Drag notes onto categories in the sidebar to move them.
+            Upload, edit, and organize notes in folders. Open a folder to browse its contents and subfolders.
           </p>
 
           {usedBytes != null && limitBytes != null && (
@@ -529,6 +543,7 @@ export default function Manage() {
                       folders={folders}
                       value={uploadFolderId}
                       onChange={setUploadFolderId}
+                      uncategorizedFolderId={uncategorizedFolderId}
                       className="form-select-sm"
                     />
                   </div>
@@ -622,6 +637,16 @@ export default function Manage() {
             </div>
           </div>
 
+          <ManageFolderBrowser
+            folders={folders}
+            currentFolderId={currentFolderId}
+            allNotesView={allNotesView}
+            searchQuery={searchQuery}
+            onNavigate={navigateFolder}
+            onRefresh={loadData}
+            onNotify={addToast}
+          />
+
           <div className="edura-toolbar-strip mb-3">
             <h2 className="h6 mb-0">{headingLabel}</h2>
             <div className="d-flex align-items-center gap-3 flex-wrap ms-auto">
@@ -667,86 +692,22 @@ export default function Manage() {
             </div>
           ) : (
             <>
-              {allNotesShown && (
-                <div className="row g-3 mb-4">
-                  {sortedNotes.filter((n) => !n.folderId).length > 0 && (
-                    <div className="col-12">
-                      <h6 className="text-muted small text-uppercase mb-2">Uncategorized</h6>
-                      {isList ? (
-                        <div className="d-flex flex-column gap-2">
-                          {sortedNotes.filter((n) => !n.folderId).map((note) => noteWrapper(note, null))}
-                        </div>
-                      ) : (
-                        <div className="row g-3">
-                          {sortedNotes.filter((n) => !n.folderId).map((note) => noteWrapper(note, null))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
+              {currentFolderId && !searchQuery.trim() && notes.length > 0 && (
+                <h3 className="h6 text-muted text-uppercase mb-2">Notes in this folder</h3>
               )}
-              {allNotesShown
-                ? foldersInOrder.map((folder) => {
-                    const folderNotes = notesByFolder(folder._id);
-                    if (folderNotes.length === 0) return null;
-                    return (
-                      <div key={folder._id} className="mb-4">
-                        <h6 className="text-muted small text-uppercase mb-2">{folder.name}</h6>
-                        {isList ? (
-                          <div className="d-flex flex-column gap-2">
-                            {folderNotes.map((note) => noteWrapper(note, folder.name))}
-                          </div>
-                        ) : (
-                          <div className="row g-3">
-                            {folderNotes.map((note) => noteWrapper(note, folder.name))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
-                : selectedFolderIds.size > 1
-                  ? (() => {
-                      const sections = [];
-                      if (selectedFolderIds.has('uncategorized')) {
-                        const uncat = sortedNotes.filter((n) => !n.folderId);
-                        if (uncat.length > 0) sections.push({ key: 'uncategorized', title: 'Uncategorized', notes: uncat });
-                      }
-                      foldersInOrder.forEach((folder) => {
-                        if (!selectedFolderIds.has(folder._id)) return;
-                        const folderNotes = sortedNotes.filter((n) => n.folderId === folder._id);
-                        if (folderNotes.length > 0) sections.push({ key: folder._id, title: folder.name, notes: folderNotes });
-                      });
-                      return sections.map(({ key, title, notes: sectionNotes }) => (
-                        <div key={key} className="mb-4">
-                          <h6 className="text-muted small text-uppercase mb-2">{title}</h6>
-                          {isList ? (
-                            <div className="d-flex flex-column gap-2">
-                              {sectionNotes.map((note) => noteWrapper(note, title))}
-                            </div>
-                          ) : (
-                            <div className="row g-3">
-                              {sectionNotes.map((note) => noteWrapper(note, title))}
-                            </div>
-                          )}
-                        </div>
-                      ));
-                    })()
-                  : isList ? (
-                    <div className="d-flex flex-column gap-2">
-                      {sortedNotes.map((note) => {
-                        const folder = folders.find((f) => f._id === note.folderId);
-                        return noteWrapper(note, folder?.name ?? null);
-                      })}
-                    </div>
-                  ) : (
-                    <div className="row g-3">
-                      {sortedNotes.map((note) => {
-                        const folder = folders.find((f) => f._id === note.folderId);
-                        return noteWrapper(note, folder?.name ?? null);
-                      })}
-                    </div>
-                  )}
-              {notes.length === 0 && !loading && (
+              {allNotesView && !searchQuery.trim() && notes.length > 0 && (
+                <h3 className="h6 text-muted text-uppercase mb-2">All notes</h3>
+              )}
+              {notes.length > 0 && (isList ? (
+                <div className="d-flex flex-column gap-2">
+                  {sortedNotes.map((note) => noteWrapper(note, getNoteFolderLabel(note)))}
+                </div>
+              ) : (
+                <div className="row g-3">
+                  {sortedNotes.map((note) => noteWrapper(note, getNoteFolderLabel(note)))}
+                </div>
+              ))}
+              {notes.length === 0 && matchingFolders.length === 0 && !loading && (
                 <div className="edura-card p-5 text-center text-muted">
                   {searchQuery.trim() ? (
                     <>
@@ -755,8 +716,8 @@ export default function Manage() {
                     </>
                   ) : (
                     <>
-                      <p className="mb-2">Your notes and folders will appear here.</p>
-                      <p className="small mb-0">Create a folder in the sidebar, or use the upload form to add a PDF or image.</p>
+                      <p className="mb-2">{currentFolderId ? 'This folder is empty.' : 'Your notes and folders will appear here.'}</p>
+                      <p className="small mb-0">Create a folder above, or use the upload form to add a PDF or image.</p>
                       <button
                         type="button"
                         className="btn btn-edura mt-3"
@@ -854,6 +815,7 @@ export default function Manage() {
               folders={folders}
               value={bulkMoveFolderId}
               onChange={setBulkMoveFolderId}
+              uncategorizedFolderId={uncategorizedFolderId}
               className="form-select-sm"
             />
             <button className="btn btn-sm btn-outline-primary rounded-pill px-3" onClick={handleBulkMove}>📁 Move</button>

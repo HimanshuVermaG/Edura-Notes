@@ -1,7 +1,9 @@
 import express from 'express';
 import fs from 'fs';
 import { Readable } from 'stream';
+import mongoose from 'mongoose';
 import Note from '../models/Note.js';
+import Folder from '../models/Folder.js';
 import { authMiddleware } from '../middleware/authMiddleware.js';
 import { uploadPdf, getUploadPath } from '../middleware/uploadMiddleware.js';
 import cloudinary, { isCloudinaryConfigured } from '../lib/cloudinary.js';
@@ -9,12 +11,11 @@ import { getResourceType, destroyCloudinaryAsset } from '../lib/cloudinaryNotes.
 import { getUsedStorageBytes } from '../lib/storageHelper.js';
 import { fetchDriveStream, extractDriveFileId } from '../lib/driveHelper.js';
 import { sanitizeFilenameForHeader } from '../lib/http.js';
-
-const NOTE_VISIBLE_TO_ANY_USER = [
-  { isPublic: true },
-  { listedOnExplore: true },
-  { communitySpaceId: { $ne: null }, status: 'approved' },
-];
+import { ensureUserFolderStructure } from '../lib/userFolderStructure.js';
+import {
+  activeNoteFilter,
+  ownerOrPublicNoteFilter,
+} from '../lib/noteVisibility.js';
 
 const CLOUDINARY_FOLDER = 'notes-app';
 const DEFAULT_STORAGE_LIMIT_BYTES = 50 * 1024 * 1024; // 50 MB
@@ -41,16 +42,19 @@ const NOTES_LIST_MAX_LIMIT = 100;
 
 router.get('/', async (req, res) => {
   try {
+    const { uncategorizedFolder } = await ensureUserFolderStructure(req.user._id);
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(NOTES_LIST_MAX_LIMIT, Math.max(1, parseInt(req.query.limit, 10) || 10));
 
-    const filter = { userId: req.user._id, deletedAt: null };
+    const filter = activeNoteFilter({ userId: req.user._id });
     // Multi-folder filter: folderIds=null,id1,id2 (comma-separated; "null" = uncategorized)
     const folderIdsRaw = req.query.folderIds;
     if (folderIdsRaw != null && String(folderIdsRaw).trim() !== '') {
       const mongoose = (await import('mongoose')).default;
       const parts = String(folderIdsRaw).split(',').map((s) => s.trim()).filter(Boolean);
-      const folderIds = parts.map((p) => (p === 'null' ? null : p));
+      const folderIds = parts.map((p) => (
+        p === 'null' || p === 'uncategorized' ? String(uncategorizedFolder._id) : p
+      ));
       const validIds = folderIds.filter((id) => id === null || mongoose.Types.ObjectId.isValid(id));
       if (validIds.length > 0) {
         filter.folderId = { $in: validIds };
@@ -59,7 +63,7 @@ router.get('/', async (req, res) => {
       // Legacy single folder
       const raw = req.query.folderId;
       if (raw === 'null') {
-        filter.folderId = null;
+        filter.folderId = uncategorizedFolder._id;
       } else {
         const mongoose = (await import('mongoose')).default;
         if (mongoose.Types.ObjectId.isValid(raw)) filter.folderId = raw;
@@ -115,10 +119,7 @@ router.get('/bookmarks', async (req, res) => {
     // see (public / explore-listed / approved-community) — bookmarking is
     // meant to work across other users' community notes, so this can't be
     // scoped to ownership alone, but it must never leak a private note.
-    const notes = await Note.find({
-      _id: { $in: ids },
-      $or: [{ userId: req.user._id }, ...NOTE_VISIBLE_TO_ANY_USER],
-    })
+    const notes = await Note.find(ownerOrPublicNoteFilter(req.user._id, { _id: { $in: ids } }))
       .populate('userId', 'name')
       .lean();
     res.json(notes);
@@ -136,7 +137,7 @@ function getMimeType(note) {
 
 router.get('/:id/file', async (req, res) => {
   try {
-    const note = await Note.findOne({ _id: req.params.id, userId: req.user._id });
+    const note = await Note.findOne(activeNoteFilter({ _id: req.params.id, userId: req.user._id }));
     if (!note) return res.status(404).json({ message: 'Note not found' });
     
     if (note.driveLink) {
@@ -198,7 +199,8 @@ router.get('/:id/file', async (req, res) => {
 
 router.get('/:id', async (req, res) => {
   try {
-    const note = await Note.findOne({ _id: req.params.id, userId: req.user._id }).populate('userId', 'name');
+    await ensureUserFolderStructure(req.user._id);
+    const note = await Note.findOne(activeNoteFilter({ _id: req.params.id, userId: req.user._id })).populate('userId', 'name');
     if (!note) return res.status(404).json({ message: 'Note not found' });
     res.json(note);
   } catch (err) {
@@ -210,6 +212,18 @@ router.post('/', uploadPdf.single('file'), async (req, res) => {
   try {
     const hasFile = !!req.file;
     const driveLink = req.body.driveLink ? req.body.driveLink.trim() : null;
+    const { uncategorizedFolder } = await ensureUserFolderStructure(req.user._id);
+    const requestedFolderId = req.body.folderId && req.body.folderId !== 'null'
+      ? String(req.body.folderId)
+      : null;
+
+    if (requestedFolderId && !mongoose.Types.ObjectId.isValid(requestedFolderId)) {
+      return res.status(400).json({ message: 'Folder not found' });
+    }
+    if (requestedFolderId && !(await Folder.exists({ _id: requestedFolderId, userId: req.user._id }))) {
+      return res.status(400).json({ message: 'Folder not found' });
+    }
+    const folderId = requestedFolderId || uncategorizedFolder._id;
     
     if (!hasFile && !driveLink) return res.status(400).json({ message: 'PDF/image file OR Google Drive link is required' });
     
@@ -261,7 +275,6 @@ router.post('/', uploadPdf.single('file'), async (req, res) => {
     
     const title = (req.body.title || (hasFile ? req.file.originalname : 'Drive Note')).trim() || 'Untitled';
     const description = (req.body.description || '').trim();
-    const folderId = req.body.folderId || null;
     const isPublic = req.body.isPublic === 'true' || req.body.isPublic === true;
     
     const communitySpaceId = req.body.communitySpaceId || null;
@@ -298,7 +311,7 @@ router.put('/:id/contribute', async (req, res) => {
       return res.status(400).json({ message: 'communitySpaceId and communityTopic are required' });
     }
 
-    const note = await Note.findOne({ _id: req.params.id, userId: req.user._id });
+    const note = await Note.findOne(activeNoteFilter({ _id: req.params.id, userId: req.user._id }));
     if (!note) return res.status(404).json({ message: 'Note not found' });
 
     // Mark as pending and link to community space
@@ -307,8 +320,6 @@ router.put('/:id/contribute', async (req, res) => {
     if (title !== undefined) note.title = title.trim();
     if (description !== undefined) note.description = description.trim();
     note.status = 'pending';
-    note.isPublic = true;
-
     await note.save();
     res.json(note);
   } catch (err) {
@@ -320,7 +331,7 @@ router.put('/:id/contribute', async (req, res) => {
 // PUT /api/notes/:id/uncontribute - Remove an existing note from a community space
 router.put('/:id/uncontribute', async (req, res) => {
   try {
-    const note = await Note.findOne({ _id: req.params.id, userId: req.user._id });
+    const note = await Note.findOne(activeNoteFilter({ _id: req.params.id, userId: req.user._id }));
     if (!note) return res.status(404).json({ message: 'Note not found' });
 
     // Unlink from community space
@@ -330,11 +341,6 @@ router.put('/:id/uncontribute', async (req, res) => {
     // Status can optionally be reverted to 'approved' so it just sits in the user's manage page normally
     // but the default flow sets new personal notes to 'approved' anyway.
     note.status = 'approved';
-    // /contribute force-sets isPublic:true for the note's life inside the
-    // space; undo that here so leaving a community also leaves the note
-    // private again rather than staying public forever.
-    note.isPublic = false;
-
     await note.save();
     res.json(note);
   } catch (err) {
@@ -343,15 +349,70 @@ router.put('/:id/uncontribute', async (req, res) => {
   }
 });
 
+// Keep fixed PUT endpoints before /:id so Express does not treat their names as note ids.
+router.put('/bulk-move', async (req, res) => {
+  try {
+    const { noteIds, folderId } = req.body;
+    if (!Array.isArray(noteIds) || noteIds.length === 0) {
+      return res.status(400).json({ message: 'noteIds array is required' });
+    }
+    const { uncategorizedFolder } = await ensureUserFolderStructure(req.user._id);
+    const targetFolderId = folderId && folderId !== 'null'
+      ? String(folderId)
+      : uncategorizedFolder._id;
+    if (targetFolderId && !mongoose.Types.ObjectId.isValid(targetFolderId)) {
+      return res.status(400).json({ message: 'Folder not found' });
+    }
+    if (targetFolderId && !(await Folder.exists({ _id: targetFolderId, userId: req.user._id }))) {
+      return res.status(400).json({ message: 'Folder not found' });
+    }
+    const result = await Note.updateMany(
+      activeNoteFilter({ _id: { $in: noteIds }, userId: req.user._id }),
+      { $set: { folderId: targetFolderId } }
+    );
+    res.json({ message: `${result.modifiedCount} note(s) moved` });
+  } catch (err) {
+    res.status(500).json({ message: err.message || 'Failed to bulk move' });
+  }
+});
+
+router.put('/bulk-visibility', async (req, res) => {
+  try {
+    const { noteIds, isPublic } = req.body;
+    if (!Array.isArray(noteIds) || noteIds.length === 0) {
+      return res.status(400).json({ message: 'noteIds array is required' });
+    }
+    const result = await Note.updateMany(
+      activeNoteFilter({ _id: { $in: noteIds }, userId: req.user._id }),
+      { $set: { isPublic: !!isPublic } }
+    );
+    res.json({ message: `${result.modifiedCount} note(s) updated` });
+  } catch (err) {
+    res.status(500).json({ message: err.message || 'Failed to bulk update visibility' });
+  }
+});
+
 router.put('/:id', uploadPdf.single('file'), async (req, res) => {
   try {
-    const note = await Note.findOne({ _id: req.params.id, userId: req.user._id });
+    const { uncategorizedFolder } = await ensureUserFolderStructure(req.user._id);
+    const note = await Note.findOne(activeNoteFilter({ _id: req.params.id, userId: req.user._id }));
     if (!note) return res.status(404).json({ message: 'Note not found' });
 
     const title = req.body.title !== undefined ? req.body.title.trim() : note.title;
     if (title) note.title = title;
     if (req.body.description !== undefined) note.description = (req.body.description || '').trim();
-    if (req.body.folderId !== undefined) note.folderId = req.body.folderId || null;
+    if (req.body.folderId !== undefined) {
+      const folderId = req.body.folderId && req.body.folderId !== 'null'
+        ? String(req.body.folderId)
+        : uncategorizedFolder._id;
+      if (folderId && !mongoose.Types.ObjectId.isValid(folderId)) {
+        return res.status(400).json({ message: 'Folder not found' });
+      }
+      if (folderId && !(await Folder.exists({ _id: folderId, userId: req.user._id }))) {
+        return res.status(400).json({ message: 'Folder not found' });
+      }
+      note.folderId = folderId;
+    }
     if (req.body.isPublic !== undefined) note.isPublic = req.body.isPublic === 'true' || req.body.isPublic === true;
 
     const driveLink = req.body.driveLink ? req.body.driveLink.trim() : null;
@@ -480,9 +541,11 @@ router.get('/trash/list', async (req, res) => {
 // PUT /api/notes/trash/restore/:id - Restore a trashed note
 router.put('/trash/restore/:id', async (req, res) => {
   try {
+    const { uncategorizedFolder } = await ensureUserFolderStructure(req.user._id);
     const note = await Note.findOne({ _id: req.params.id, userId: req.user._id, deletedAt: { $ne: null } });
     if (!note) return res.status(404).json({ message: 'Note not found in trash' });
     note.deletedAt = null;
+    if (!note.folderId) note.folderId = uncategorizedFolder._id;
     await note.save();
     res.json({ message: 'Note restored' });
   } catch (err) {
@@ -544,40 +607,6 @@ router.post('/bulk-delete', async (req, res) => {
     res.json({ message: `${result.modifiedCount} note(s) moved to trash` });
   } catch (err) {
     res.status(500).json({ message: err.message || 'Failed to bulk delete' });
-  }
-});
-
-// PUT /api/notes/bulk-move - Bulk move notes to a folder
-router.put('/bulk-move', async (req, res) => {
-  try {
-    const { noteIds, folderId } = req.body;
-    if (!Array.isArray(noteIds) || noteIds.length === 0) {
-      return res.status(400).json({ message: 'noteIds array is required' });
-    }
-    const result = await Note.updateMany(
-      { _id: { $in: noteIds }, userId: req.user._id },
-      { $set: { folderId: folderId || null } }
-    );
-    res.json({ message: `${result.modifiedCount} note(s) moved` });
-  } catch (err) {
-    res.status(500).json({ message: err.message || 'Failed to bulk move' });
-  }
-});
-
-// PUT /api/notes/bulk-visibility - Bulk change visibility
-router.put('/bulk-visibility', async (req, res) => {
-  try {
-    const { noteIds, isPublic } = req.body;
-    if (!Array.isArray(noteIds) || noteIds.length === 0) {
-      return res.status(400).json({ message: 'noteIds array is required' });
-    }
-    const result = await Note.updateMany(
-      { _id: { $in: noteIds }, userId: req.user._id },
-      { $set: { isPublic: !!isPublic } }
-    );
-    res.json({ message: `${result.modifiedCount} note(s) updated` });
-  } catch (err) {
-    res.status(500).json({ message: err.message || 'Failed to bulk update visibility' });
   }
 });
 

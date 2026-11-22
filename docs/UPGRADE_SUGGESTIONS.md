@@ -1,123 +1,170 @@
-# Project Upgrade Suggestions
+# Existing-Behavior Fix Backlog
 
-This is a prioritized backlog based on a code and documentation review of the current project. It describes suggested work; no implementation changes are included here.
+This backlog contains corrective work for existing behavior and safeguards only. It excludes optional product additions such as OCR, tagging, note version history, and new community features. The priorities are based on static code review; these items have not been reproduced against live user data.
 
-## Priority 0: Correctness and privacy
+## Must fix before public use
 
-### 1. Unify note visibility rules
+### 1. Make note visibility consistent across every route
 
-Note visibility currently depends on `isPublic`, `listedOnExplore`, community status, and soft-deletion state. These fields are checked differently across routes:
+Visibility currently combines `isPublic`, `listedOnExplore`, community status, and `deletedAt`, but the rules are duplicated and inconsistent:
 
-- Contributing a note sets it public while its community review is still pending.
-- Rejecting a contribution changes its status but does not clear its public flag.
-- Removing a contribution always makes it private, even if the owner had made it public before contributing.
-- Public endpoints do not consistently exclude trashed notes.
+- Contributing a note sets `isPublic` to `true` while the contribution is still pending.
+- Rejecting a contribution changes `status` only, leaving the note public.
+- Removing a contribution always sets `isPublic` to `false`, losing the owner's prior setting.
+- Owner and public note/file routes, profile queries, and the sitemap do not consistently exclude trashed notes.
 
-Define a single visibility policy and use it for profiles, note metadata, file delivery, community feeds, bookmarks, and sitemaps. Preserve the owner's previous visibility choice when a note enters or leaves a community.
+Define one server-side visibility policy and reuse it for note metadata, file delivery, profiles, community feeds, bookmarks, and the sitemap. Preserve the prior visibility choice during contribution review. Pending, rejected, and trashed notes must not become publicly readable unless an explicit separate rule allows it.
 
-References: [noteRoutes.js](../server/routes/noteRoutes.js#L294), [publicRoutes.js](../server/routes/publicRoutes.js#L181), [adminRoutes.js](../server/routes/adminRoutes.js#L443).
+References: [noteRoutes.js](../server/routes/noteRoutes.js#L294), [noteRoutes.js](../server/routes/noteRoutes.js#L438), [publicRoutes.js](../server/routes/publicRoutes.js#L26), [publicRoutes.js](../server/routes/publicRoutes.js#L148), [adminRoutes.js](../server/routes/adminRoutes.js#L443).
 
 ### 2. Enforce public-profile privacy
 
-The public profile endpoint returns profile details and all folder names without checking whether the profile is listed or has notes that should make it public. Require an explicit public-profile setting or a qualifying visible note, and return only folders needed to organize visible notes.
+The public profile endpoint returns profile details and every folder without checking `profileListedOnExplore` or whether the user has visible notes. It can reveal folder names that contain only private notes.
+
+Return a profile only when the visibility rule is satisfied, and return only folders needed to organize notes visible on that profile.
 
 Reference: [publicRoutes.js](../server/routes/publicRoutes.js#L148).
 
-### 3. Enforce ownership and folder invariants in the API
+### 3. Stop returning member and voter identifiers in public community payloads
 
-Folder routes check ownership and cycles but do not enforce the documented two-level depth limit. Note create, edit, and bulk-move routes accept folder IDs without confirming that the folders belong to the current user.
+The community feed returns complete note documents, including embedded vote records, and includes each space's `members` array. These responses expose user IDs that the UI does not need in full.
 
-Validate folder ownership on every note mutation and enforce the depth limit on both folder creation and moves. Treat client-side restrictions as presentation only; the API should enforce the data rules.
+Return member counts and note vote totals. For an authenticated request, include only that requester's membership and vote state. Do not return lists of member or voter IDs.
 
-References: [folderRoutes.js](../server/routes/folderRoutes.js#L38), [noteRoutes.js](../server/routes/noteRoutes.js#L262), [noteRoutes.js](../server/routes/noteRoutes.js#L346), [noteRoutes.js](../server/routes/noteRoutes.js#L550).
+References: [communityRoutes.js](../server/routes/communityRoutes.js#L10), [communityRoutes.js](../server/routes/communityRoutes.js#L123).
 
-### 4. Strengthen upload validation
+### 4. Validate uploaded files and folder references on the server
 
-The upload filter accepts a file when either its extension or its claimed MIME type is allowed. It does not inspect the file contents, while file responses may be served inline using the upstream content type.
+The upload filter accepts an allowed extension **or** an allowed claimed MIME type without checking the file contents. Note create, edit, and bulk-move now validate that assigned folders belong to the caller; folder trees support arbitrary nesting.
 
-Require an allowed and matching extension/MIME type, inspect file signatures where practical, and use safe response headers for file delivery.
+Require a valid file type based on inspected content and matching metadata.
 
-Reference: [uploadMiddleware.js](../server/middleware/uploadMiddleware.js#L21).
+References: [uploadMiddleware.js](../server/middleware/uploadMiddleware.js#L21), [noteRoutes.js](../server/routes/noteRoutes.js#L262), [noteRoutes.js](../server/routes/noteRoutes.js#L346), [noteRoutes.js](../server/routes/noteRoutes.js#L550), [folderRoutes.js](../server/routes/folderRoutes.js#L38).
 
-### 5. Make trash retention automatic and private
+### 5. Restrict moderation updates to pending community submissions
 
-The 30-day purge runs only when the user requests the trash list. Add scheduled cleanup with retryable storage deletion, and ensure trashed notes cannot be read through owner or public metadata/file endpoints unless restored.
+The admin review routes accept note IDs and update `status` without requiring the target note to be pending or linked to a community. Stale or malformed selections can change unrelated notes. Bulk review also reports the requested ID count, not the number actually changed.
 
-Reference: [noteRoutes.js](../server/routes/noteRoutes.js#L438), [noteRoutes.js](../server/routes/noteRoutes.js#L451).
-
-### 6. Make quota accounting and asset cleanup reliable
-
-Uploads check storage twice, but the checks are not atomic, so concurrent uploads can still exceed a user's limit. Cloudinary cleanup failures are also often ignored, which can leave orphaned assets.
-
-Use an atomic reservation or equivalent quota accounting, and track asset cleanup as retryable work. If a database save fails after an upload, remove the unreferenced asset.
-
-Reference: [noteRoutes.js](../server/routes/noteRoutes.js#L225).
-
-## Priority 1: Everyday workflow
-
-### 7. Fix dashboard completeness and global sorting
-
-The dashboard requests notes without pagination while the API defaults to 10 notes. Manage paginates on the server, then sorts only the current page in the browser. Sorting by name or size therefore does not order the entire result set.
-
-Add pagination to the dashboard and perform sorting on the server before pagination. Keep the selected sort order consistent across pages.
-
-References: [Dashboard.jsx](../client/src/pages/Dashboard.jsx#L37), [Manage.jsx](../client/src/pages/Manage.jsx#L278), [noteRoutes.js](../server/routes/noteRoutes.js#L42).
-
-### 8. Scale and stabilize Community data
-
-The public spaces endpoint returns every approved note and member ID for every space. The frontend also derives membership from this payload, keeps bookmarks in local storage, and fetches spaces only once even though authentication may still be loading.
-
-Paginate notes by space/topic, return aggregate vote counts and only the current viewer's vote, avoid exposing member and voter IDs, sync bookmarks to the account, and refresh membership after authentication resolves. Replace toggle-style membership with idempotent join/leave operations.
-
-References: [communityRoutes.js](../server/routes/communityRoutes.js#L10), [Community.jsx](../client/src/pages/Community.jsx#L71), [Community.jsx](../client/src/pages/Community.jsx#L101), [communityRoutes.js](../server/routes/communityRoutes.js#L99), [communityRoutes.js](../server/routes/communityRoutes.js#L123).
-
-### 9. Make moderation scoped, auditable, and communicative
-
-Community review endpoints should update only pending community contributions. Add an admin audit trail and notify contributors when their submissions are approved or rejected. A rejection should also remove public visibility as part of the visibility policy.
+Require `status: 'pending'` and a community-space link in both update queries. Return the actual modified count and make rejection apply the visibility policy in item 1.
 
 Reference: [adminRoutes.js](../server/routes/adminRoutes.js#L411).
 
-### 10. Finish the annotation feature
+### 6. Fail closed for production CORS and protect public write endpoints
 
-The backend supports per-user annotation CRUD, but no viewer UI creates or displays annotations. Add sticky-note creation, editing, deletion, and rendering anchored to PDF pages. Validate page numbers, coordinates, text length, and colors on the API.
+When `CLIENT_ORIGIN` is unset, the server allows every origin. That is useful for local development but should not silently apply in production. Sign-in, sign-up, comments, and upload endpoints also have no request throttling.
 
-Reference: [annotationRoutes.js](../server/routes/annotationRoutes.js).
+Require an explicit allowed-origin list in production and add per-IP/account limits for authentication and other public write endpoints.
 
-### 11. Tighten score-calculator correctness
+Reference: [server/index.js](../server/index.js#L26).
 
-Validate the marking scheme, clear stale file contents if a read fails, and define how dropped questions affect maximum score. The section breakdown currently omits dropped-question counts.
+## Must fix for data integrity
 
-Add representative HTML/MHTML fixtures and edge cases for duplicate IDs, missing answer keys, multi-answer questions, and malformed files. Keep processing entirely client-side as it is today.
+### 7. Make Cloudinary replacement and deletion recoverable
 
-References: [scoreCalculatorEngine.js](../client/src/utils/scoreCalculatorEngine.js#L199), [SectionBreakdownTable.jsx](../client/src/components/scoreCalculator/SectionBreakdownTable.jsx#L11), [UploadPanel.jsx](../client/src/components/scoreCalculator/UploadPanel.jsx#L52).
+When replacing a file, the server uploads the new asset, deletes the old asset, and only then saves the note. If the database save fails, the note can point at an asset that has already been deleted. If creating the note fails after upload, the new asset can be orphaned. Cleanup errors are frequently swallowed.
 
-## Priority 2: Product and operations
+Save the new reference before retiring the old asset, and record failed cleanup work for retry. Apply the same shared cleanup path to admin note deletion and user deletion; admin bulk note deletion currently leaves comments/annotations behind and does not clean up legacy local files.
 
-### 12. Add account recovery and abuse controls
+References: [noteRoutes.js](../server/routes/noteRoutes.js#L237), [noteRoutes.js](../server/routes/noteRoutes.js#L373), [adminRoutes.js](../server/routes/adminRoutes.js#L196), [adminRoutes.js](../server/routes/adminRoutes.js#L303).
 
-There is no password-reset flow or request throttling for sign-in, sign-up, comments, and uploads. Add recovery and rate limits. Make admin provisioning explicit: `ADMIN_EMAIL` promotion currently runs in Google sign-in, while email/password sign-in does not; the admin seed script only promotes an existing account.
+### 8. Make storage quota enforcement atomic
 
-References: [authRoutes.js](../server/routes/authRoutes.js#L66), [seedAdminUser.js](../server/scripts/seedAdminUser.js).
+The second storage check narrows the race window but does not close it: concurrent uploads can both pass the final read before either note is saved.
 
-### 13. Add community safety tools
+Reserve quota atomically or serialize quota-changing operations per user, and release the reservation on upload or database failure.
 
-Consider report/flag actions, comment editing, moderator queues, and contributor notifications. These build on the existing comments and approval workflow.
+Reference: [noteRoutes.js](../server/routes/noteRoutes.js#L239).
 
-### 14. Add richer note organization
+### 9. Run trash expiry independently of user visits
 
-Useful follow-on features include tags, saved filters, folder reordering, note version history with restore, and full-text search. OCR can make scanned PDFs searchable, with clear controls over when processing occurs.
+The 30-day purge runs only when `/notes/trash/list` is requested. Old assets can remain indefinitely if the user does not open Trash.
 
-### 15. Improve setup and developer documentation
+Move expiry to a scheduled cleanup job with retryable external-file deletion. Keep the list route read-only and exclude trashed notes from normal reads.
 
-Keep the primary setup guide aligned with current routes, admin provisioning, and storage behavior. The older `PROJECT.md` already labels itself as a legacy spec. Restrict the fixed-credential demo seed script to disposable environments, and consider adding root-level scripts to install and run both apps consistently.
+Reference: [noteRoutes.js](../server/routes/noteRoutes.js#L451).
 
-References: [docs/PROJECT.md](PROJECT.md#L3), [seedDemoUser.js](../server/scripts/seedDemoUser.js#L5), [docs/README.md](README.md).
+### 10. Make community membership and voting safe under retries and concurrent requests
 
-## Suggested implementation order
+Join/leave is implemented as a toggle using a read-modify-save cycle. A retry can reverse the intended action, and concurrent requests can produce duplicate or stale membership counts. Votes use a similar read-modify-save pattern on an embedded array.
 
-1. Visibility lifecycle, trash access, and public-profile privacy.
-2. API ownership checks, folder-depth enforcement, and upload validation.
-3. Quota/asset cleanup reliability and dashboard pagination/sorting.
-4. Community pagination, membership/bookmark behavior, and moderation notifications.
-5. Annotation UI and score-calculator edge-case handling.
-6. Account recovery, abuse controls, and lower-priority organization features.
+Use explicit idempotent join and leave operations, atomic membership updates, and atomic vote upserts with one vote per user and note. Keep the stored counts consistent with those records.
+
+References: [communityRoutes.js](../server/routes/communityRoutes.js#L99), [communityRoutes.js](../server/routes/communityRoutes.js#L123).
+
+## Fix existing workflow behavior
+
+### 11. Show all dashboard notes and make sorting global
+
+The dashboard sends `/notes` without pagination, while the API defaults to 10 notes. Manage paginates on the server and sorts the returned page in the browser, so name/size sorting does not order the full result set.
+
+Add pagination to the dashboard and apply requested sorting on the server before pagination.
+
+References: [Dashboard.jsx](../client/src/pages/Dashboard.jsx#L37), [Manage.jsx](../client/src/pages/Manage.jsx#L278), [noteRoutes.js](../server/routes/noteRoutes.js#L42).
+
+### 12. Prevent stale Community membership state after sign-in
+
+The Community page fetches spaces once on mount. Authentication resolves asynchronously, so that request can run before `user` is available; the page then does not recompute joined spaces from the loaded user.
+
+Refetch or derive membership when the authenticated user changes, and ignore stale responses when the user switches or signs out.
+
+Reference: [Community.jsx](../client/src/pages/Community.jsx#L71).
+
+### 13. Correct score-calculator edge handling
+
+If a selected file fails to read, `UploadPanel` sets an error flag but keeps the previously read text, so the user can calculate using stale content. The marking scheme accepts negative correct marks, and the section breakdown omits dropped-question counts even though the overall summary tracks them.
+
+Clear prior content on read failure, validate finite non-negative marking values, and make dropped-question counts and maximum-score rules consistent between the overall and section summaries.
+
+References: [UploadPanel.jsx](../client/src/components/scoreCalculator/UploadPanel.jsx#L52), [scoreCalculatorEngine.js](../client/src/utils/scoreCalculatorEngine.js#L199), [SectionBreakdownTable.jsx](../client/src/components/scoreCalculator/SectionBreakdownTable.jsx#L11).
+
+### 14. Preserve the requested destination after sign-in
+
+Unauthenticated protected routes redirect to `/` with `location.state.from`; the root redirect then sends guests to `/community` without carrying that state forward. A direct visit to Manage or a private note therefore loses its destination and does not lead directly to sign-in.
+
+Redirect protected routes to `/signin`, preserve the original path, and return there after authentication.
+
+References: [ProtectedRoute.jsx](../client/src/components/ProtectedRoute.jsx#L17), [App.jsx](../client/src/App.jsx#L20).
+
+### 15. Surface API failures instead of showing empty states
+
+Dashboard and Manage catch request failures by clearing the lists; some folder actions also swallow errors. Users can mistake a backend failure for having no notes or folders.
+
+Keep the last successful data where possible, show a clear error with retry, and reserve empty states for successful empty responses.
+
+References: [Dashboard.jsx](../client/src/pages/Dashboard.jsx#L40), [Manage.jsx](../client/src/pages/Manage.jsx#L103), [FolderList.jsx](../client/src/components/FolderList.jsx).
+
+### 16. Bound and validate Drive proxy work
+
+The Drive proxy has no explicit timeout or maximum response size. A slow or unexpectedly large remote file can tie up a request for too long.
+
+Add fetch timeouts, cancellation when the client disconnects, and a maximum accepted content length. Validate supported content types before streaming.
+
+Reference: [driveHelper.js](../server/lib/driveHelper.js).
+
+## Fix setup and documentation mismatches
+
+### 17. Align admin provisioning docs and behavior
+
+The README describes `ADMIN_EMAIL` promotion on any sign-in method, but the automatic promotion is only in the Google route. The seed script only promotes an already existing account. Document the actual secure bootstrap flow; do not grant admin access from an unverified email submitted to password sign-up.
+
+References: [authRoutes.js](../server/routes/authRoutes.js#L66), [seedAdminUser.js](../server/scripts/seedAdminUser.js), [docs/README.md](README.md).
+
+### 18. Remove fixed demo credentials from deployable seeding
+
+The demo seed script contains a fixed email and password. Require an explicitly supplied local-only password or refuse to run outside a development environment.
+
+Reference: [seedDemoUser.js](../server/scripts/seedDemoUser.js#L5).
+
+### 19. Use the documented MongoDB environment variable in category seeding
+
+The category seed scripts read `MONGO_URI`, while the application and docs use `MONGODB_URI`. Make the scripts use the same variable and fail with a clear message when it is missing.
+
+References: [seed_categories.js](../seed_categories.js), [server/seed_categories.js](../server/seed_categories.js), [server/index.js](../server/index.js#L77).
+
+## Recommended order
+
+1. Visibility, trashed-note access, profile privacy, and public community payloads.
+2. Upload/file validation, folder ownership/depth, moderation scoping, and production CORS.
+3. Cloudinary lifecycle, storage quota, trash cleanup, and admin deletion integrity.
+4. Dashboard pagination/sorting, Community state races, calculator stale-input handling, and protected-route redirects.
+5. Drive proxy limits, API error states, and seed/documentation corrections.

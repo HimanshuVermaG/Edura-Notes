@@ -33,7 +33,8 @@ export default function EditNote() {
         const desc = note.description || '';
         const isPub = note.isPublic === true;
         const fid = note.folderId && (typeof note.folderId === 'object' ? note.folderId._id : note.folderId);
-        const fidStr = fid || '';
+        const uncategorizedFolder = foldersList.find((folder) => folder.systemType === 'uncategorized');
+        const fidStr = String(fid || uncategorizedFolder?._id || '');
         setTitle(note.title);
         setDescription(desc);
         setIsPublic(isPub);
@@ -69,7 +70,9 @@ export default function EditNote() {
   // this page is open, don't keep submitting a folderId that no longer exists.
   useEffect(() => {
     if (folders.length === 0 || !folderId) return;
-    if (!folders.some((f) => f._id === folderId)) setFolderId('');
+    if (!folders.some((f) => f._id === folderId)) {
+      setFolderId(folders.find((folder) => folder.systemType === 'uncategorized')?._id || '');
+    }
   }, [folders, folderId]);
 
   const handleCancelClick = () => {
@@ -209,6 +212,7 @@ export default function EditNote() {
               folders={folders}
               value={folderId}
               onChange={setFolderId}
+              uncategorizedFolderId={folders.find((folder) => folder.systemType === 'uncategorized')?._id || ''}
             />
           </div>
           <div className="mb-3">

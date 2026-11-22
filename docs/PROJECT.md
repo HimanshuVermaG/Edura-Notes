@@ -23,7 +23,7 @@ This document describes the **Notes Handling** (Edura Notes) project in full so 
 
 ## 1. Overview
 
-**Notes Handling** is a full-stack web app for storing and organizing notes (PDFs and images) in folders. Users sign up/sign in, create folders (up to 2 levels: root and subfolder), upload files with title and optional description, and view them in a secure viewer (no copy/print/drag). Notes can be filtered by folder, searched (case-insensitive), and sorted by name, size, or time. Moving a note to another folder is done only via the Edit note form (no drag-and-drop onto folders).
+**Notes Handling** is a full-stack web app for storing and organizing notes (PDFs and images) in nested folders. Users sign up/sign in, create folders at any depth, upload files with title and optional description, and view them in a secure viewer (no copy/print/drag). Notes can be browsed by folder, searched (case-insensitive), and sorted by name, size, or time. A folder has one parent; moving it keeps its notes and descendants attached.
 
 - **Backend:** Node.js, Express, MongoDB (Mongoose), JWT auth, Multer for file uploads.
 - **Frontend:** React 18, Vite, React Router, react-pdf for PDFs. Bootstrap 5 + custom Edura theme (CSS variables).
@@ -207,10 +207,10 @@ Set in `server/.env`:
 
 **folderRoutes.js** (all use authMiddleware)
 
-- `GET /`: filter by `userId`; optional `?search=` (case-insensitive regex on name); sort order, createdAt.
-- `POST /`: body `{ name, parentId? }`; create folder.
+- `GET /`: ensure the user's top-level `Root` and `Uncategorized` folders exist, migrate legacy root folders and unfiled notes, then list folders; optional `?search=` (case-insensitive regex on name); sort order, createdAt.
+- `POST /`: body `{ name, parentId? }`; create under `Root` when parentId is omitted; `Uncategorized` is a separate top-level system folder and cannot contain folders.
 - `PUT /:id`: update name and/or parentId; prevent self-parent and cycle (isDescendantOf).
-- `DELETE /:id`: reparent children to deleted folder’s parent; set notes’ folderId to null; delete folder.
+- `DELETE /:id`: reparent child folders to the deleted folder's parent; move its direct notes to `Uncategorized`; system folders cannot be renamed, moved, or deleted.
 
 **noteRoutes.js** (all use authMiddleware)
 
@@ -265,7 +265,7 @@ Set in `server/.env`:
 
 - **ProtectedRoute:** Uses useAuth(); while loading shows spinner; if !isAuthenticated redirects to /signin with state.from; else renders children.
 - **Layout:** Header (brand, Home, Manage, user name, Sign Out / Sign In, Sign Up), main slot, footer. Uses useAuth() for auth UI.
-- **FolderList:** Builds tree from folders (folderTree.js); “All Notes”, “Uncategorized”, then root folders (sorted by name); expand/collapse for subfolders (2 levels); multi-select with cascading (selecting root selects subfolders); readOnly hides add/rename/delete; add folder form with parent dropdown; rename inline (row with input + Save/Cancel).
+- **FolderList:** Builds and renders all nesting levels from folders (folderTree.js); multi-select with cascading (selecting a folder selects its descendants); readOnly hides add/rename/delete; add folder form with parent dropdown; rename inline (row with input + Save/Cancel).
 - **NoteCard:** Props: note, onDeleted, viewMode, showActions, folderName, showFileName. Renders title; optionally file name (label); folder badge; description (if any); “Uploaded by {name}”; View / Edit / Delete. List vs grid layout. showFileName=false used on Homepage.
 - **SortBySelect:** Dropdown: Name, Size, Time; controlled by sortBy / onSortByChange.
 - **ViewModeToggle:** Two buttons: Grid, List; controlled by viewMode / onViewModeChange.
@@ -276,8 +276,8 @@ Set in `server/.env`:
 
 - **SignUp:** Form name, email, password; POST /auth/signup; setToken; navigate to /signin.
 - **SignIn:** Form email, password; POST /auth/signin; setToken; navigate to location.state.from or /home.
-- **Homepage:** Layout + sidebar (FolderList readOnly) + main. Fetches notes/folders with notesUrl (search + folderIds). Search bar: input + Search button; search only on button click or Enter; clearing input sets searchQuery '' and shows all. Sort, view mode. Renders notes by folder (foldersInOrder); empty state when no notes. NoteCard with showActions=false, showFileName=false.
-- **Manage:** Same layout as Homepage but FolderList readOnly=false. Upload section: dropzone (drag/drop or choose file), title, folder select, description textarea, Upload/Clear. notesUrl same as Homepage. Sort, view mode. NoteCard with showActions=true, showFileName=true. Empty state with link to upload section.
+- **My Files:** Drive-style sidebar with breadcrumb navigation and the current folder's immediate children. Root folders and Uncategorized are top-level siblings. Folder browsing is URL-backed through `folderId`; All Notes and global search span folders.
+- **Manage:** Upload section plus a folder browser with URL-backed `folderId`, breadcrumb navigation, immediate subfolders, and direct notes. Supports creating, renaming, moving, and deleting folders; new folders default under Root, and moving a folder preserves its subtree. All Notes and global search span folders. Uploads default to the current folder while browsing one and otherwise to Uncategorized; the folder picker can override the destination. NoteCard with showActions=true, showFileName=true.
 - **EditNote:** Load note and folders; form: title, folder select, optional file replace; Save updates via PUT (JSON if no file, FormData if file); Delete note; Cancel/Back to /manage.
 - **ViewNote:** Redirect to `/notes/:id/view`.
 - **FullScreenPdfView:** Load note by id; top bar with title, zoom controls (0.5–3), Close link; SecureNoteViewerLazy with noteId, fullScreen, zoom. Prevents context menu and drag on wrapper.
@@ -285,7 +285,7 @@ Set in `server/.env`:
 
 ### 6.6 Utils
 
-- **folderTree.js:** buildFolderTree(folders) → roots with nested children, sorted by name at each level. flattenFolderTreeForSelect(tree) for parent dropdown (max 2 levels). getMaxFolderDepth() → 2. getFoldersInTreeOrder(folders). findNodeInTree, getFolderIdAndDescendantIds(tree, folderId) for cascading folder selection.
+- **folderTree.js:** buildFolderTree(folders) → roots with nested children, sorted by name at each level. flattenFolderTreeForSelect(tree) includes every level and full paths. getFolderPath(folders, folderId) returns root-to-folder ancestry. getFoldersInTreeOrder(folders) and getFolderIdAndDescendantIds(tree, folderId) support tree display and cascading selection.
 - **sortNotes.js:** sortNotes(notes, folders, sortBy) where sortBy is 'name'|'size'|'time'; returns new sorted array.
 
 ### 6.7 Styles (`edura.css`)

@@ -1,7 +1,5 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
-import { buildFolderTree, getMaxFolderDepth } from '../utils/folderTree';
-
-const MAX_DEPTH = getMaxFolderDepth();
+import { buildFolderTree, getFolderPath, normalizeFolderId } from '../utils/folderTree';
 
 const FolderIcon = () => (
   <span className="folder-icon" aria-hidden>
@@ -10,12 +8,6 @@ const FolderIcon = () => (
     </svg>
   </span>
 );
-
-function getFolderNameById(folders, folderId) {
-  if (!folderId) return null;
-  const f = Array.isArray(folders) ? folders.find((x) => x._id === folderId) : null;
-  return f ? f.name : null;
-}
 
 function FolderTreeSelect({
   folders = [],
@@ -26,13 +18,45 @@ function FolderTreeSelect({
   size = '',
   labelId,
   disabled = false,
+  excludeFolderIds = [],
+  emptyLabel = 'Uncategorized',
+  emptyValue = '',
+  uncategorizedFolderId = '',
+  hideRootFolder = false,
+  inline = false,
 }) {
   const [open, setOpen] = useState(false);
   const [expandedIds, setExpandedIds] = useState(() => new Set());
   const containerRef = useRef(null);
 
   const folderTree = useMemo(() => buildFolderTree(folders), [folders]);
-  const displayLabel = value ? (getFolderNameById(folders, value) || 'Folder') : 'Uncategorized';
+  const duplicateNames = useMemo(() => {
+    const counts = new Map();
+    folders.forEach((folder) => {
+      const name = String(folder.name || '').trim().toLocaleLowerCase();
+      if (name) counts.set(name, (counts.get(name) || 0) + 1);
+    });
+    return counts;
+  }, [folders]);
+  const excludedIds = useMemo(
+    () => new Set([
+      ...excludeFolderIds.map(normalizeFolderId),
+      normalizeFolderId(uncategorizedFolderId),
+    ].filter(Boolean)),
+    [excludeFolderIds, uncategorizedFolderId],
+  );
+  const effectiveValue = normalizeFolderId(value)
+    || normalizeFolderId(emptyValue)
+    || normalizeFolderId(uncategorizedFolderId);
+  const effectiveEmptyValue = normalizeFolderId(emptyValue)
+    || normalizeFolderId(uncategorizedFolderId)
+    || '';
+  const displayLabel = (effectiveValue === normalizeFolderId(uncategorizedFolderId) && uncategorizedFolderId)
+    || (effectiveEmptyValue && effectiveValue === effectiveEmptyValue)
+    ? emptyLabel
+    : effectiveValue
+      ? (getFolderPath(folders, effectiveValue).map((folder) => folder.name).join(' / ') || 'Folder')
+      : emptyLabel;
 
   useEffect(() => {
     if (!open) return;
@@ -53,21 +77,29 @@ function FolderTreeSelect({
   };
 
   const handleSelect = (folderId) => {
-    onChange(folderId || '');
+    onChange(folderId || effectiveEmptyValue);
     setOpen(false);
   };
 
   function renderTree(nodes, depth = 0) {
-    return nodes.map((node) => {
+    return nodes.flatMap((node) => {
       const f = node.folder;
-      const hasChildren = node.children && node.children.length > 0 && depth + 1 < MAX_DEPTH;
+      const folderId = normalizeFolderId(f._id ?? f.id);
+      if (excludedIds.has(folderId)) return [];
+      if (hideRootFolder && f.systemType === 'root') return renderTree(node.children || [], depth);
+      const folderPath = getFolderPath(folders, folderId).map((folder) => folder.name).join(' / ');
+      const displayName = (duplicateNames.get(String(f.name || '').trim().toLocaleLowerCase()) || 0) > 1
+        ? folderPath
+        : f.name;
+      const visibleChildren = (node.children || []).filter((child) => !excludedIds.has(normalizeFolderId(child.folder?._id ?? child.folder?.id)));
+      const hasChildren = visibleChildren.length > 0;
       const isExpanded = expandedIds.has(f._id);
       return (
         <li
           key={f._id}
-          className={`folder-tree-select-item folder-depth-${depth >= MAX_DEPTH ? MAX_DEPTH - 1 : depth} ${value === f._id ? 'selected' : ''}`}
+          className={`folder-tree-select-item folder-depth-nested ${effectiveValue === folderId ? 'selected' : ''}`}
         >
-          <div className="folder-tree-select-row">
+          <div className="folder-tree-select-row" style={{ paddingInlineStart: `${0.75 + depth * 0.75}rem` }}>
             {hasChildren ? (
               <button
                 type="button"
@@ -84,14 +116,16 @@ function FolderTreeSelect({
             <button
               type="button"
               className="folder-tree-select-label"
+              title={folderPath}
+              aria-label={folderPath}
               onClick={() => handleSelect(f._id)}
             >
-              {f.name}
+              {displayName}
             </button>
           </div>
           {hasChildren && isExpanded && (
             <ul className="folder-list folder-list-nested">
-              {renderTree(node.children, depth + 1)}
+              {renderTree(visibleChildren, depth + 1)}
             </ul>
           )}
         </li>
@@ -105,25 +139,25 @@ function FolderTreeSelect({
         type="button"
         id={id}
         className={`form-select form-select-sm folder-tree-select-trigger ${size}`.trim()}
-        onClick={() => !disabled && setOpen((o) => !o)}
+        onClick={() => !disabled && !inline && setOpen((o) => !o)}
         disabled={disabled}
         aria-haspopup="listbox"
-        aria-expanded={open}
+        aria-expanded={inline || open}
         aria-labelledby={labelId}
         aria-label="Select folder"
       >
         <span className="folder-tree-select-trigger-text">{displayLabel}</span>
         <span className="folder-tree-select-chevron" aria-hidden>{open ? '▲' : '▼'}</span>
       </button>
-      {open && (
-        <div className="folder-tree-select-dropdown" role="listbox">
+      {(inline || open) && (
+        <div className={`folder-tree-select-dropdown ${inline ? 'folder-tree-select-dropdown-inline' : ''}`} role="listbox">
           <button
             type="button"
-            className={`folder-tree-select-option ${!value ? 'selected' : ''}`}
+            className={`folder-tree-select-option ${effectiveValue === effectiveEmptyValue ? 'selected' : ''}`}
             onClick={() => handleSelect('')}
           >
             <FolderIcon />
-            <span>Uncategorized</span>
+            <span>{emptyLabel}</span>
           </button>
           <ul className="folder-list folder-tree-select-list">
             {renderTree(folderTree)}

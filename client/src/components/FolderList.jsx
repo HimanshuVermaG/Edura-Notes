@@ -1,8 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
 import { api } from '../api/client';
-import { buildFolderTree, flattenFolderTreeForSelect, getMaxFolderDepth, getFolderIdAndDescendantIds } from '../utils/folderTree';
-
-const MAX_DEPTH = getMaxFolderDepth();
+import { buildFolderTree, flattenFolderTreeForSelect, getFolderIdAndDescendantIds } from '../utils/folderTree';
 
 const FolderIcon = () => (
   <span className="folder-icon" aria-hidden>
@@ -103,10 +101,11 @@ function FolderRow({
     </>
   );
 
-  const depthClass = depth >= 0 && depth < MAX_DEPTH ? `folder-depth-${depth}` : 'folder-depth-root';
+  const depthClass = depth <= 0 ? 'folder-depth-root' : 'folder-depth-nested';
   return (
     <li
-      className={`folder-list-item ${depth >= 0 ? 'folder-list-item-nested' : ''} ${depthClass} ${isSelected ? 'selected' : ''}`}
+      className={`folder-list-item ${depth > 0 ? 'folder-list-item-nested' : ''} ${depthClass} ${isSelected ? 'selected' : ''}`}
+      style={depth >= 0 ? { paddingInlineStart: `${0.5 + depth * 0.75}rem` } : undefined}
       onClick={handleRowClick}
     >
       <div className="folder-list-item-row">
@@ -224,7 +223,7 @@ export default function FolderList({
   function renderTree(nodes, depth = 0) {
     return nodes.map((node) => {
       const f = node.folder;
-      const hasChildren = node.children && node.children.length > 0 && depth + 1 < MAX_DEPTH;
+      const hasChildren = node.children && node.children.length > 0;
       const isExpanded = expandedIds.has(f._id);
       return (
         <FolderRow
@@ -262,7 +261,7 @@ export default function FolderList({
     <div className="folders-categories">
       <h3 className="folders-categories-title">Categories</h3>
       <div className="folders-categories-underline" />
-      <p className="small text-muted mb-2">Select one or more to filter notes. Up to 2 levels (root → subfolder).</p>
+      <p className="small text-muted mb-2">Select one or more folders to filter notes.</p>
       <ul className="folder-list">
         <FolderRow
           id={null}
@@ -298,7 +297,7 @@ export default function FolderList({
             value={newName}
             onChange={(e) => { setNewName(e.target.value); setFolderError(''); }}
           />
-          <label htmlFor="new-folder-parent" className="small text-muted mb-0">Parent folder (max 2 levels)</label>
+          <label htmlFor="new-folder-parent" className="small text-muted mb-0">Parent folder</label>
           <select
             id="new-folder-parent"
             className="form-select form-select-sm"
@@ -309,7 +308,7 @@ export default function FolderList({
             <option value="">None (root level)</option>
             {parentOptions.map((opt) => (
               <option key={opt.id} value={opt.id}>
-                {'\u00A0'.repeat(opt.depth * 2) + opt.name}
+                {opt.path.join(' / ')}
               </option>
             ))}
           </select>

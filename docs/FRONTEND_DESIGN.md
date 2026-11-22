@@ -377,7 +377,7 @@ flowchart LR
 ### folderTree.js
 
 - **File**: `client/src/utils/folderTree.js`
-- **Exports**: `buildFolderTree(folders)`, `getFoldersInTreeOrder(folders)`, `flattenFolderTreeForSelect(tree)`, `getFolderIdAndDescendantIds(tree, folderId)`, `getMaxFolderDepth()` → 2.
+- **Exports**: `buildFolderTree(folders)`, `getFoldersInTreeOrder(folders)`, `flattenFolderTreeForSelect(tree)` (all levels with paths), `getFolderPath(folders, folderId)`, `normalizeFolderId(value)`, `getFolderIdAndDescendantIds(tree, folderId)`.
 
 ### sortNotes.js
 

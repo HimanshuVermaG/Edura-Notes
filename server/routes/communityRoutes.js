@@ -3,6 +3,7 @@ import CommunitySpace from '../models/CommunitySpace.js';
 import Note from '../models/Note.js';
 import Comment from '../models/Comment.js';
 import { authMiddleware } from '../middleware/authMiddleware.js';
+import { approvedCommunityNoteFilter } from '../lib/noteVisibility.js';
 
 const router = express.Router();
 
@@ -12,10 +13,9 @@ router.get('/', async (req, res) => {
     const spaces = await CommunitySpace.find().sort({ createdAt: 1 }).lean();
     
     // Fetch all approved notes that belong to any community space
-    const notes = await Note.find({
-      status: 'approved',
-      communitySpaceId: { $in: spaces.map(s => s._id) }
-    }).populate('userId', 'name picture').lean();
+    const notes = await Note.find(approvedCommunityNoteFilter({
+      communitySpaceId: { $in: spaces.map(s => s._id) },
+    })).populate('userId', 'name picture').lean();
 
     // Map notes to their respective spaces and topics
     const spacesWithData = spaces.map(space => {
@@ -76,7 +76,7 @@ router.get('/', async (req, res) => {
 router.get('/top-contributors', async (req, res) => {
   try {
     const topContributors = await Note.aggregate([
-      { $match: { status: 'approved', communitySpaceId: { $ne: null } } },
+      { $match: approvedCommunityNoteFilter() },
       { $group: { _id: '$userId', count: { $sum: 1 } } },
       { $sort: { count: -1 } },
       { $limit: 4 },
@@ -126,8 +126,8 @@ router.post('/vote', authMiddleware, async (req, res) => {
     const { noteId, value } = req.body; // value: 1 (upvote), -1 (downvote), 0 (remove vote)
     if (!noteId) return res.status(400).json({ message: 'noteId is required' });
     
-    const note = await Note.findById(noteId);
-    if (!note || !note.communitySpaceId || note.status !== 'approved') {
+    const note = await Note.findOne(approvedCommunityNoteFilter({ _id: noteId }));
+    if (!note) {
       return res.status(404).json({ message: 'Community note not found' });
     }
 
@@ -162,8 +162,10 @@ router.post('/vote', authMiddleware, async (req, res) => {
 // GET /api/community-spaces/notes/:noteId/comments - Get comments for a note
 router.get('/notes/:noteId/comments', async (req, res) => {
   try {
-    const note = await Note.findById(req.params.noteId).select('communitySpaceId status').lean();
-    if (!note || !note.communitySpaceId || note.status !== 'approved') {
+    const note = await Note.findOne(approvedCommunityNoteFilter({ _id: req.params.noteId }))
+      .select('communitySpaceId status')
+      .lean();
+    if (!note) {
       return res.status(404).json({ message: 'Community note not found' });
     }
     const comments = await Comment.find({ noteId: req.params.noteId })
@@ -183,8 +185,8 @@ router.post('/notes/:noteId/comments', authMiddleware, async (req, res) => {
     const { text } = req.body;
     if (!text || !text.trim()) return res.status(400).json({ message: 'Comment text is required' });
 
-    const note = await Note.findById(req.params.noteId);
-    if (!note || !note.communitySpaceId || note.status !== 'approved') {
+    const note = await Note.findOne(approvedCommunityNoteFilter({ _id: req.params.noteId }));
+    if (!note) {
       return res.status(404).json({ message: 'Community note not found' });
     }
 
@@ -207,6 +209,8 @@ router.delete('/comments/:id', authMiddleware, async (req, res) => {
   try {
     const comment = await Comment.findById(req.params.id);
     if (!comment) return res.status(404).json({ message: 'Comment not found' });
+    const note = await Note.findOne(approvedCommunityNoteFilter({ _id: comment.noteId })).select('_id');
+    if (!note) return res.status(404).json({ message: 'Community note not found' });
 
     // Allow deletion if user owns the comment or is an admin
     if (comment.userId.toString() !== req.user._id.toString() && req.user.role !== 'admin') {
