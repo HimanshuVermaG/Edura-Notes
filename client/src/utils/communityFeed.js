@@ -1,0 +1,39 @@
+export const COMMUNITY_PAGE_SIZE = 20;
+
+export function communityFeedUrl(spaceId, topic, page, limit = COMMUNITY_PAGE_SIZE) {
+  const params = new URLSearchParams({ topic, page: String(page), limit: String(limit) });
+  return `/community-spaces/${encodeURIComponent(spaceId)}/notes?${params}`;
+}
+
+export function updateCommunitySearchParams(current, updates = {}) {
+  const params = new URLSearchParams(current);
+  if (updates.back) {
+    ['space', 'topic', 'page', 'note'].forEach((key) => params.delete(key));
+    return params;
+  }
+  if (Object.hasOwn(updates, 'space')) params.set('space', updates.space);
+  if (Object.hasOwn(updates, 'topic')) {
+    params.set('topic', updates.topic);
+    params.set('page', '1');
+    params.delete('note');
+  }
+  if (Object.hasOwn(updates, 'page')) {
+    params.set('page', String(updates.page));
+    params.delete('note');
+  }
+  if (Object.hasOwn(updates, 'note')) params.set('note', updates.note);
+  if (updates.clearNote) params.delete('note');
+  return params;
+}
+
+export function communityPageNumbers(page, totalPages) {
+  if (!Number.isInteger(totalPages) || totalPages < 1) return [];
+  const currentPage = Number.isInteger(page) && page > 0 ? page : 1;
+  const nearby = Array.from({ length: 5 }, (_, index) => currentPage - 2 + index)
+    .filter((pageNumber) => pageNumber > 1 && pageNumber < totalPages);
+  return [...new Set([1, totalPages, ...nearby])].sort((left, right) => left - right);
+}
+
+export function optimisticCommunityVote(score, currentVote, nextVote) {
+  return { score: score + nextVote - currentVote, userVote: nextVote };
+}

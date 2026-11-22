@@ -10,6 +10,7 @@ import ViewModeToggle from '../components/ViewModeToggle';
 import SortBySelect from '../components/SortBySelect';
 import { sortNotes } from '../utils/sortNotes';
 import { getFolderPath, normalizeFolderId } from '../utils/folderTree';
+import { formatBytes, getStoragePercent } from '../utils/storage';
 import { isValidDriveLink } from '../utils/driveLink';
 import { useSeo } from '../utils/seo';
 
@@ -45,6 +46,8 @@ export default function Manage() {
   const [dropzoneDragging, setDropzoneDragging] = useState(false);
   const [usedBytes, setUsedBytes] = useState(null);
   const [limitBytes, setLimitBytes] = useState(null);
+  const [unmeasuredCount, setUnmeasuredCount] = useState(0);
+  const [storageUnavailable, setStorageUnavailable] = useState(false);
   const fileInputRef = useRef(null);
 
   // Bulk operations state
@@ -52,12 +55,6 @@ export default function Manage() {
   const [selectedNoteIds, setSelectedNoteIds] = useState(new Set());
   const [bulkMoveFolderId, setBulkMoveFolderId] = useState('');
 
-  // Trash state
-  const [showTrash, setShowTrash] = useState(false);
-  const [trashNotes, setTrashNotes] = useState([]);
-  const [loadingTrash, setLoadingTrash] = useState(false);
-
-  const BYTES_PER_MB = 1024 * 1024;
   const atStorageLimit = usedBytes != null && limitBytes != null && usedBytes >= limitBytes;
 
   const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -122,18 +119,20 @@ export default function Manage() {
     try {
       const [foldersRes, storageRes] = await Promise.all([
         api(notesUrl.folders),
-        api('/notes/storage').catch(() => ({ usedBytes: 0, limitBytes: 50 * 1024 * 1024 })),
+        api('/notes/storage').catch(() => null),
       ]);
       if (loadDataSeqRef.current !== seq) return;
       setFolders(foldersRes);
+      setStorageUnavailable(!storageRes);
+      setUsedBytes(storageRes?.usedBytes ?? null);
+      setLimitBytes(storageRes?.limitBytes ?? null);
+      setUnmeasuredCount(storageRes?.unmeasuredCount ?? 0);
       const notesRes = notesUrl.notes ? await api(notesUrl.notes) : { notes: [], total: 0 };
       if (loadDataSeqRef.current !== seq) return;
       const notesList = Array.isArray(notesRes) ? notesRes : notesRes?.notes ?? [];
       const total = Array.isArray(notesRes) ? notesRes.length : notesRes?.total ?? 0;
       setNotes(notesList);
       setNotesTotal(total);
-      setUsedBytes(storageRes?.usedBytes ?? 0);
-      setLimitBytes(storageRes?.limitBytes ?? 50 * 1024 * 1024);
     } catch {
       if (loadDataSeqRef.current !== seq) return;
       setFolders([]);
@@ -172,46 +171,6 @@ export default function Manage() {
   useEffect(() => {
     setUploadFolderId(currentFolderId || uncategorizedFolderId);
   }, [currentFolderId, uncategorizedFolderId]);
-
-  const loadTrash = useCallback(async () => {
-    setLoadingTrash(true);
-    try {
-      const res = await api('/notes/trash/list');
-      setTrashNotes(Array.isArray(res) ? res : []);
-    } catch { setTrashNotes([]); }
-    finally { setLoadingTrash(false); }
-  }, []);
-
-  useEffect(() => { if (showTrash) loadTrash(); }, [showTrash, loadTrash]);
-
-  const handleRestore = async (noteId) => {
-    try {
-      await api(`/notes/trash/restore/${noteId}`, { method: 'PUT' });
-      addToast('Note restored', 'success');
-      loadTrash();
-      loadData();
-    } catch (err) { addToast(err.message || 'Failed to restore', 'error'); }
-  };
-
-  const handlePurge = async (noteId) => {
-    if (!window.confirm('Permanently delete this file? This cannot be undone.')) return;
-    try {
-      await api(`/notes/trash/purge/${noteId}`, { method: 'DELETE' });
-      addToast('Note permanently deleted', 'success');
-      loadTrash();
-      loadData();
-    } catch (err) { addToast(err.message || 'Failed to purge', 'error'); }
-  };
-
-  const handleEmptyTrash = async () => {
-    if (!window.confirm('Permanently delete ALL trashed files? This cannot be undone.')) return;
-    try {
-      await api('/notes/trash/empty', { method: 'POST' });
-      addToast('Trash emptied', 'success');
-      setTrashNotes([]);
-      loadData();
-    } catch (err) { addToast(err.message || 'Failed to empty trash', 'error'); }
-  };
 
   const handleUploadSubmit = async (e) => {
     e.preventDefault();
@@ -396,14 +355,14 @@ export default function Manage() {
 
   return (
     <Layout>
-      <div className="app-with-sidebar manage-page-shell">
+      <div className="manage-page-shell">
         <main className="categories-main">
           <h1 className="edura-section-title">Manage Notes &amp; Folders</h1>
           <p className="edura-section-subtitle mb-4">
             Upload, edit, and organize notes in folders. Open a folder to browse its contents and subfolders.
           </p>
 
-          {usedBytes != null && limitBytes != null && (
+          {usedBytes != null && limitBytes != null ? (
             <div className="edura-card edura-storage-card mb-4">
               <div className="edura-storage-card-header">
                 <span className="edura-storage-card-icon" aria-hidden>
@@ -417,9 +376,9 @@ export default function Manage() {
                 <div className="edura-storage-card-heading">
                   <h3 className="edura-storage-card-title">Storage</h3>
                   <span className="edura-storage-card-usage">
-                    <strong className="edura-storage-card-used">{(usedBytes / BYTES_PER_MB).toFixed(1)} MB</strong>
+                    <strong className="edura-storage-card-used">{formatBytes(usedBytes)}</strong>
                     <span className="edura-storage-card-sep"> of </span>
-                    <span className="edura-storage-card-total">{(limitBytes / BYTES_PER_MB).toFixed(1)} MB</span>
+                    <span className="edura-storage-card-total">{formatBytes(limitBytes)}</span>
                     <span className="edura-storage-card-label"> used</span>
                   </span>
                 </div>
@@ -428,14 +387,14 @@ export default function Manage() {
                 <div
                   className={`edura-storage-card-progress ${atStorageLimit ? 'edura-storage-card-progress--limit' : ''}`}
                   role="progressbar"
-                  aria-valuenow={usedBytes}
+                  aria-valuenow={getStoragePercent(usedBytes, limitBytes)}
                   aria-valuemin={0}
-                  aria-valuemax={limitBytes}
-                  aria-label={`Storage used: ${(usedBytes / BYTES_PER_MB).toFixed(1)} of ${(limitBytes / BYTES_PER_MB).toFixed(1)} MB`}
+                  aria-valuemax={100}
+                  aria-label={`Storage used: ${formatBytes(usedBytes)} of ${formatBytes(limitBytes)}`}
                 >
                   <div
                     className="edura-storage-card-progress-fill"
-                    style={{ width: `${Math.min(100, (usedBytes / limitBytes) * 100)}%` }}
+                    style={{ width: `${getStoragePercent(usedBytes, limitBytes)}%` }}
                   />
                 </div>
               </div>
@@ -445,6 +404,20 @@ export default function Manage() {
                 </p>
               )}
             </div>
+          ) : storageUnavailable ? (
+            <div className="alert alert-warning mb-4" role="status">
+              Storage usage is currently unavailable. Uploads will still be checked against your limit by the server.
+            </div>
+          ) : null}
+          {usedBytes != null && unmeasuredCount > 0 && (
+            <div className="alert alert-warning mb-3" role="status">
+              Storage may be incomplete: {unmeasuredCount} app-stored {unmeasuredCount === 1 ? 'file has' : 'files have'} no recorded size yet.
+            </div>
+          )}
+          {usedBytes != null && (
+            <p className="small text-muted mt-2 mb-3">
+              Counts files stored by Notes Handling. Google Drive links use your Drive storage and are excluded.
+            </p>
           )}
 
           {atStorageLimit && (
@@ -762,43 +735,6 @@ export default function Manage() {
             </>
           )}
 
-          {/* Trash Section */}
-          <div className="mt-5 pt-4 border-top">
-            <button
-              className="btn btn-sm btn-outline-secondary d-flex align-items-center gap-2"
-              onClick={() => setShowTrash(t => !t)}
-            >
-              🗑️ Trash {showTrash ? '▲' : '▼'}
-            </button>
-            {showTrash && (
-              <div className="mt-3">
-                {loadingTrash ? (
-                  <div className="text-center py-3"><div className="spinner-border spinner-border-sm text-muted"></div></div>
-                ) : trashNotes.length === 0 ? (
-                  <p className="text-muted small">Trash is empty.</p>
-                ) : (
-                  <>
-                    <div className="d-flex justify-content-between align-items-center mb-3">
-                      <span className="small text-muted">{trashNotes.length} item(s) in trash</span>
-                      <button className="btn btn-sm btn-outline-danger" onClick={handleEmptyTrash}>Empty Trash</button>
-                    </div>
-                    <div className="d-flex flex-column gap-2">
-                      {trashNotes.map(note => (
-                        <div key={note._id} className="edura-card p-2 px-3 d-flex align-items-center gap-3" style={{ opacity: 0.7 }}>
-                          <div className="flex-grow-1 min-w-0">
-                            <h6 className="mb-0 small text-truncate" style={{ color: 'var(--edura-text)' }}>{note.title}</h6>
-                            <span className="text-muted" style={{ fontSize: '0.7rem' }}>Deleted {new Date(note.deletedAt).toLocaleDateString()}</span>
-                          </div>
-                          <button className="btn btn-sm btn-outline-success px-3" onClick={() => handleRestore(note._id)}>Restore</button>
-                          <button className="btn btn-sm btn-outline-danger px-3" onClick={() => handlePurge(note._id)}>Delete</button>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
         </main>
       </div>
 

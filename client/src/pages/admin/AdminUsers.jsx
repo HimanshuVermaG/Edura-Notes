@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
 import { useSeo } from '../../utils/seo';
+import { formatBytes } from '../../utils/storage';
 
 const PAGE_SIZES = [10, 20, 50, 100];
 
@@ -36,9 +37,8 @@ export default function AdminUsers() {
     fetchUsers();
   }, [fetchUsers]);
 
-  const BYTES_PER_MB = 1024 * 1024;
   const formatStorage = (used, limitBytes) =>
-    `${((used ?? 0) / BYTES_PER_MB).toFixed(1)} MB / ${((limitBytes ?? 0) / BYTES_PER_MB).toFixed(1)} MB`;
+    `${formatBytes(used)} / ${formatBytes(limitBytes)}`;
 
   const totalPages = Math.max(1, Math.ceil(total / limit));
   const start = total === 0 ? 0 : (page - 1) * limit + 1;

@@ -1,281 +1,169 @@
 import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { Search, Compass, Check, Users, FileText, Sparkles } from 'lucide-react';
+import { Check, ChevronRight, FileText, Search, Users } from 'lucide-react';
 import CommunityIcon from './CommunityIcon';
 
-// Hardcoded default categories are removed; categories are now dynamically derived from spaces
-
-// Map the admin color value (Tailwind-style) to solid academic colors
 const COLOR_MAP = {
-  'from-indigo-600 to-purple-600': '#1e40af', // Navy Blue
-  'from-amber-500 to-orange-600': '#b45309', // Amber Dark
-  'from-violet-500 to-indigo-600': '#4338ca', // Indigo
-  'from-emerald-500 to-teal-600': '#0f766e', // Teal
-  'from-slate-700 to-slate-900': '#334155', // Slate
+  'from-indigo-600 to-purple-600': '#1e40af',
+  'from-amber-500 to-orange-600': '#b45309',
+  'from-violet-500 to-indigo-600': '#4338ca',
+  'from-emerald-500 to-teal-600': '#0f766e',
+  'from-slate-700 to-slate-900': '#334155',
 };
-const DEFAULT_COLOR = '#1e40af';
 
-function getColor(color) {
-  return COLOR_MAP[color] || DEFAULT_COLOR;
+function contributorImage(contributor) {
+  return contributor.picture
+    || `https://ui-avatars.com/api/?name=${encodeURIComponent(contributor.name || 'User')}&background=0D8ABC&color=fff`;
 }
 
-export default function GateHomepageGrid({ 
-  spaces, 
-  topContributors,
-  searchQuery, 
-  setSearchQuery, 
-  selectedCategory, 
-  setSelectedCategory,
+export default function GateHomepageGrid({
+  spaces = [],
+  topContributors = [],
+  searchQuery = '',
+  setSearchQuery,
+  onResetFilters,
+  collection = 'all',
+  selectedCategory = 'All',
   onSelectSpace,
-  joinedSpaces,
+  joinedSpaces = [],
   toggleJoinSpace,
-  notesCountBySpace
+  notesCountBySpace = {},
 }) {
-
   const filteredSpaces = useMemo(() => {
-    return spaces.filter(c => {
-      const q = searchQuery.toLowerCase();
-      const matchesSearch = c.name.toLowerCase().includes(q) ||
-        (c.description && c.description.toLowerCase().includes(q)) ||
-        (c.tags && c.tags.some(t => t.toLowerCase().includes(q)));
-
-      const matchesCategory = selectedCategory === 'All' || c.category === selectedCategory;
-
-      return matchesSearch && matchesCategory;
+    const query = searchQuery.trim().toLocaleLowerCase();
+    return spaces.filter((space) => {
+      const isJoined = joinedSpaces.includes(space.id);
+      const searchable = [space.name, space.description, ...(space.tags || [])]
+        .filter(Boolean)
+        .join(' ')
+        .toLocaleLowerCase();
+      return (!query || searchable.includes(query))
+        && (selectedCategory === 'All' || (space.category || 'General') === selectedCategory)
+        && (collection === 'all' || (collection === 'joined' ? isJoined : !isJoined));
     });
-  }, [spaces, searchQuery, selectedCategory]);
+  }, [spaces, searchQuery, joinedSpaces, selectedCategory, collection]);
 
-  const availableCategories = useMemo(() => {
-    const cats = new Set(['All']);
-    spaces.forEach(s => {
-      if (s.category) cats.add(s.category);
-    });
-    return Array.from(cats);
-  }, [spaces]);
-
-  const { joinedList, exploreList } = useMemo(() => {
-    const joined = [];
-    const explore = [];
-    filteredSpaces.forEach(space => {
-      if (joinedSpaces.includes(space.id)) {
-        joined.push(space);
-      } else {
-        explore.push(space);
-      }
-    });
-    return { joinedList: joined, exploreList: explore };
-  }, [filteredSpaces, joinedSpaces]);
-
-  const renderSpaceCard = (space) => {
-    const isJoined = joinedSpaces.includes(space.id);
-    const notesCount = notesCountBySpace[space.id] || 0;
-
-    return (
-      <div key={space.id} className="col-12 col-md-6 col-lg-4">
-        <div 
-          className="edura-card p-0 overflow-hidden border h-100 cursor-pointer d-flex flex-column"
-          onClick={() => onSelectSpace(space)}
-          style={{ borderColor: 'var(--edura-border)' }}
-        >
-          <div className="d-flex align-items-end justify-content-end position-relative" style={{ height: '80px', background: getColor(space.color) }}>
-            <span className="badge border m-3 fw-normal" style={{ background: 'var(--edura-card-bg)', color: 'var(--edura-text)' }}>
-              {space.category || 'General'}
-            </span>
-          </div>
-
-          <div className="card-body p-4 pt-0 d-flex flex-column flex-grow-1 position-relative">
-            {/* The overlapping icon */}
-            <div 
-              className="position-absolute top-0 start-0 ms-4 translate-middle-y d-flex align-items-center justify-content-center rounded-3 shadow-sm border border-edura" 
-              style={{ width: '56px', height: '56px', background: 'var(--edura-bg)', zIndex: 10 }}
-            >
-              <CommunityIcon name={space.icon} size={28} style={{ color: getColor(space.color) }} />
-            </div>
-
-            <div className="d-flex flex-wrap justify-content-between align-items-start mb-2 gap-2 mt-4 pt-2">
-              <h3 className="h6 fw-bold mb-0 text-break" style={{ color: 'var(--edura-text)', paddingRight: '0.5rem' }}>{space.name}</h3>
-              {isJoined && (
-                <span className="badge bg-success bg-opacity-10 text-success border border-success d-flex align-items-center gap-1 flex-shrink-0">
-                  <Check size={10} strokeWidth={3} /> Member
-                </span>
-              )}
-            </div>
-            
-            <p className="small mb-4 flex-grow-1 mt-2" style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', color: 'var(--edura-text-muted)' }}>
-              {space.description || 'No description available for this community.'}
-            </p>
-
-            <div className="d-flex align-items-center justify-content-between pt-3 border-top mt-auto">
-              <div className="d-flex gap-3 small font-monospace" style={{ color: 'var(--edura-text-muted)' }}>
-                <span className="d-flex align-items-center gap-1">
-                  <Users size={14} className="text-secondary" />
-                  {space.membersCount + (isJoined ? 1 : 0)}
-                </span>
-                <span className="d-flex align-items-center gap-1">
-                  <FileText size={14} className="text-secondary" />
-                  {notesCount} {notesCount === 1 ? 'file' : 'files'}
-                </span>
-              </div>
-              
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleJoinSpace(space.id);
-                }}
-                className={`btn btn-sm fw-semibold px-3 rounded ${
-                  isJoined 
-                    ? 'btn-outline-secondary' 
-                    : 'btn-outline-primary'
-                }`}
-              >
-                {isJoined ? 'Leave' : 'Join'}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  };
+  const heading = collection === 'joined' ? 'Joined Spaces' : collection === 'discover' ? 'Discover Spaces' : 'All Spaces';
 
   return (
-    <div className="container py-4" style={{ color: 'var(--edura-text)' }}>
-      
-      <div className="mb-5 text-center text-md-start">
-        <h1 className="display-5 mb-3 text-edura" style={{ fontWeight: 700 }}>
-          Community Spaces
-        </h1>
-        <p className="mb-0 mx-auto mx-md-0" style={{ maxWidth: '600px', color: 'var(--edura-text-muted)' }}>
-          Find your niche and connect with thousands of experts and enthusiasts. Join custom spaces, share knowledge, and publish notes.
-        </p>
-      </div>
-
-      {/* Toolbar (Search & Categories) */}
-      <div className="card shadow-sm border-0 p-4 mb-5 d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-4" style={{ background: 'var(--edura-card-bg)', border: '1px solid var(--edura-border)' }}>
-        
-        <div className="input-group flex-grow-1 shadow-sm rounded overflow-hidden" style={{ maxWidth: '500px', background: 'var(--edura-bg)' }}>
-          <span className="input-group-text border-0 bg-transparent">
-            <Search size={16} className="text-muted" />
-          </span>
-          <input
-            type="text"
-            placeholder="Search by community name, tag, or desc..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="form-control border-0 py-2 bg-transparent shadow-none community-search-input"
-            style={{ fontFamily: 'var(--edura-font)' }}
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              className="btn btn-sm text-muted border-0 bg-transparent shadow-none px-3"
-            >
-              Clear
-            </button>
-          )}
-          <button className="btn btn-primary px-4 fw-bold shadow-none border-0">
-            Search
-          </button>
+    <div className="community-page-content">
+      <header className="drive-files-header community-page-header">
+        <nav className="drive-breadcrumbs" aria-label="Community hierarchy">
+          <span className="drive-breadcrumb-current" aria-current="page">Community</span>
+        </nav>
+        <h1 className="drive-files-title">Community</h1>
+        <p className="community-page-description">Find a space, explore shared notes, and learn with other contributors.</p>
+        <div className="drive-files-toolbar">
+          <div className="drive-search input-group">
+            <label className="visually-hidden" htmlFor="community-space-search">Search spaces</label>
+            <span className="input-group-text bg-edura-card border-end-0"><Search size={17} aria-hidden="true" /></span>
+            <input
+              id="community-space-search"
+              className="form-control border-start-0"
+              type="search"
+              placeholder="Search spaces, descriptions, or tags"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
+            {searchQuery && <button type="button" className="btn btn-outline-secondary" onClick={() => setSearchQuery('')}>Clear</button>}
+          </div>
         </div>
+      </header>
 
-        <div className="d-flex flex-wrap gap-2 pe-2" style={{ maxHeight: '90px', overflowY: 'auto' }}>
-          {availableCategories.map(category => (
-            <button
-              key={category}
-              onClick={() => setSelectedCategory(category)}
-              className={`btn btn-sm fw-medium px-3 py-1 rounded ${
-                selectedCategory === category
-                  ? 'btn-primary shadow-sm text-white'
-                  : 'btn-outline-secondary border-0'
-              }`}
-            >
-              {category}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Top Contributors Section */}
-      {topContributors && topContributors.length > 0 && (
-        <div className="mb-5">
-          <h2 className="h4 fw-bold mb-4 d-flex align-items-center gap-2" style={{ color: 'var(--edura-text)' }}>
-            <Sparkles size={20} className="text-warning" /> Top Contributors
-          </h2>
-          <div className="row g-4">
-            {topContributors.map(contributor => (
-              <div key={contributor._id} className="col-6 col-md-3">
-                <Link to={`/profile/${contributor._id}`} className="text-decoration-none">
-                  <div className="edura-card card border text-center p-4 h-100 d-flex flex-column align-items-center justify-content-center" style={{ background: 'var(--edura-card-bg)', borderColor: 'var(--edura-border)' }}>
-                    <img 
-                      src={contributor.picture || `https://ui-avatars.com/api/?name=${encodeURIComponent(contributor.name)}&background=0D8ABC&color=fff`} 
-                      alt={contributor.name} 
-                      className="rounded-circle mb-3 object-fit-cover shadow-sm" 
-                      style={{ width: '64px', height: '64px', border: '2px solid var(--edura-border)' }}
-                      onError={(e) => { e.target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(contributor.name)}&background=0D8ABC&color=fff`; }}
-                    />
-                    <h6 className="fw-bold mb-1 text-truncate w-100 hover-text-primary" style={{ color: 'var(--edura-text)' }}>{contributor.name}</h6>
-                    <p className="small mb-0 fw-medium" style={{ color: 'var(--edura-text-muted)' }}>
-                      {contributor.contributions} {contributor.contributions === 1 ? 'Note' : 'Notes'}
-                    </p>
-                  </div>
-                </Link>
-              </div>
+      {topContributors.length > 0 && (
+        <section className="community-contributors-section" aria-labelledby="community-contributors-heading">
+          <div className="community-section-heading">
+            <h2 id="community-contributors-heading">Top Contributors</h2>
+            <span>{topContributors.length} active contributors</span>
+          </div>
+          <div className="community-contributors-strip">
+            {topContributors.map((contributor) => (
+              <Link key={contributor._id} to={`/profile/${contributor._id}`} className="community-contributor-link">
+                <img
+                  src={contributorImage(contributor)}
+                  alt=""
+                  className="community-contributor-avatar"
+                  onError={(event) => { event.currentTarget.src = contributorImage({ name: contributor.name }); }}
+                />
+                <span className="community-contributor-copy">
+                  <span className="community-contributor-name">{contributor.name || 'User'}</span>
+                  <small>{contributor.contributions} {contributor.contributions === 1 ? 'note' : 'notes'}</small>
+                </span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </Link>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Grid of Spaces */}
-      {filteredSpaces.length > 0 ? (
-        <>
-          {joinedList.length > 0 && (
-            <div className="mb-5">
-              <h4 className="fw-bold mb-4 d-flex align-items-center gap-2" style={{ color: 'var(--edura-text)' }}>
-                <Check size={20} className="text-success" /> Joined Communities
-              </h4>
-              <div className="row g-4">
-                {joinedList.map(renderSpaceCard)}
-              </div>
-            </div>
-          )}
-
-          {exploreList.length > 0 && (
-            <div>
-              <h4 className="fw-bold mb-4 d-flex align-items-center gap-2" style={{ color: 'var(--edura-text)' }}>
-                <Compass size={20} className="text-primary" /> Discover More
-              </h4>
-              <div className="row g-4">
-                {exploreList.map(renderSpaceCard)}
-              </div>
-            </div>
-          )}
-        </>
-      ) : (
-        <div className="card shadow-sm border-0 py-5 text-center" style={{ maxWidth: '400px', margin: '0 auto', background: 'var(--edura-card-bg)' }}>
-          <div className="card-body">
-            <div className="d-inline-flex p-3 rounded-4 bg-edura-card shadow-sm border border-edura mb-3 text-edura-muted">
-              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-                <circle cx="9" cy="7" r="4"></circle>
-                <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-              </svg>
-            </div>
-            <h4 className="fw-bold mb-2 text-edura">No communities found</h4>
-            <p className="small mb-4 px-4" style={{ color: 'var(--edura-text-muted)' }}>
-              Try adjusting your search criteria, selecting a different category, or wait for new spaces to be added.
-            </p>
-            <button
-              onClick={() => {
-                setSearchQuery('');
-                setSelectedCategory('All');
-              }}
-              className="btn btn-outline-secondary btn-sm px-4"
-            >
-              Reset Filters
-            </button>
+      <section aria-labelledby="community-spaces-heading">
+        <div className="community-section-heading community-spaces-heading">
+          <div>
+            <h2 id="community-spaces-heading">{heading}</h2>
+            <p>{filteredSpaces.length} {filteredSpaces.length === 1 ? 'space' : 'spaces'}</p>
           </div>
         </div>
-      )}
+
+        {filteredSpaces.length > 0 ? (
+          <div className="drive-file-table-wrap community-table-wrap">
+            <table className="drive-file-table community-table community-space-table">
+              <thead>
+                <tr>
+                  <th scope="col">Space</th>
+                  <th scope="col">Category</th>
+                  <th scope="col">Members</th>
+                  <th scope="col">Notes</th>
+                  <th scope="col">Membership</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredSpaces.map((space) => {
+                  const isJoined = joinedSpaces.includes(space.id);
+                  const noteCount = notesCountBySpace[space.id] || 0;
+                  const iconColor = COLOR_MAP[space.color] || '#1e40af';
+                  return (
+                    <tr key={space.id} className="drive-file-row community-space-row">
+                      <td>
+                        <button type="button" className="drive-file-name-button community-space-name" onClick={() => onSelectSpace(space)}>
+                          <span className="community-space-icon" style={{ color: iconColor }}><CommunityIcon name={space.icon} size={20} aria-hidden="true" /></span>
+                          <span className="drive-file-name-copy">
+                            <span className="drive-file-name">{space.name}</span>
+                            <small>{space.description || 'No description available.'}</small>
+                          </span>
+                        </button>
+                      </td>
+                      <td><span className="community-category-label">{space.category || 'General'}</span></td>
+                      <td><span className="community-table-metric"><Users size={15} aria-hidden="true" />{space.membersCount || 0}</span></td>
+                      <td><span className="community-table-metric"><FileText size={15} aria-hidden="true" />{noteCount}</span></td>
+                      <td>
+                        <div className="community-membership-cell">
+                          {isJoined && <span className="community-joined-label"><Check size={14} aria-hidden="true" /> Joined</span>}
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${isJoined ? 'btn-outline-secondary' : 'btn-outline-primary'}`}
+                            onClick={() => toggleJoinSpace(space.id)}
+                            aria-label={`${isJoined ? 'Leave' : 'Join'} ${space.name}`}
+                          >
+                            {isJoined ? 'Leave' : 'Join'}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="drive-empty-state community-empty-state">
+            <p>No spaces found</p>
+            <span>Try another search, category, or space filter.</span>
+            {(searchQuery || selectedCategory !== 'All' || collection !== 'all') && (
+              <button type="button" className="btn btn-outline-secondary btn-sm mt-3" onClick={onResetFilters}>Reset filters</button>
+            )}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

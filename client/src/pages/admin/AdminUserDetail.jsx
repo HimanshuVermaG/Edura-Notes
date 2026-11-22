@@ -3,6 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../api/client';
 import { useSeo } from '../../utils/seo';
+import { formatBytes } from '../../utils/storage';
 
 const FILES_PAGE_SIZES = [10, 20, 50, 100];
 
@@ -221,7 +222,7 @@ export default function AdminUserDetail() {
         <div className="card-body">
           <h3 className="h6 mb-3">Storage limit</h3>
           <p className="small text-muted mb-2">
-            Used: {(usedBytes / BYTES_PER_MB).toFixed(1)} MB · Limit: {(limitBytes / BYTES_PER_MB).toFixed(1)} MB
+            Used: {formatBytes(usedBytes)} · Limit: {formatBytes(limitBytes)}
           </p>
           <div className="d-flex align-items-center gap-2 flex-wrap">
             <label htmlFor="admin-storage-limit-mb" className="form-label small mb-0">Limit (MB)</label>

@@ -1,15 +1,18 @@
-import React, { useState, useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
-import { api } from "../api/client";
-import { useAuth } from "../context/AuthContext";
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { api } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 
-import GateHomepageGrid from "../components/community/GateHomepageGrid";
-import GateCommunityDetail from "../components/community/GateCommunityDetail";
-import ContributeModal from "../components/community/ContributeModal";
-import SecureNoteModal from "../components/community/SecureNoteModal";
-import GateHomepageSkeleton from "../components/community/GateHomepageSkeleton";
-import Layout from "../components/Layout";
-import { useSeo } from "../utils/seo";
+import GateHomepageGrid from '../components/community/GateHomepageGrid';
+import GateCommunityDetail from '../components/community/GateCommunityDetail';
+import CommunitySidebar from '../components/community/CommunitySidebar';
+import ContributeModal from '../components/community/ContributeModal';
+import SecureNoteModal from '../components/community/SecureNoteModal';
+import GateHomepageSkeleton from '../components/community/GateHomepageSkeleton';
+import Layout from '../components/Layout';
+import useBookmarks from '../hooks/useBookmarks';
+import { useSeo } from '../utils/seo';
+import { COMMUNITY_PAGE_SIZE, communityFeedUrl, updateCommunitySearchParams } from '../utils/communityFeed';
 
 export default function Community() {
   useSeo({
@@ -17,218 +20,285 @@ export default function Community() {
     description: 'Browse subject-based community spaces, discover shared notes, and connect with contributors.',
     canonicalPath: '/community',
   });
+
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [spaces, setSpaces] = useState([]);
   const [topContributors, setTopContributors] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [summaryError, setSummaryError] = useState('');
+  const [feed, setFeed] = useState({ notes: [], page: 1, total: 0, totalPages: 0 });
+  const [feedLoading, setFeedLoading] = useState(false);
+  const [feedError, setFeedError] = useState('');
+  const [feedRefreshKey, setFeedRefreshKey] = useState(0);
+  const [selectedNote, setSelectedNote] = useState(null);
 
-  // Compute navigation states directly from URL to fix back button behavior
   const spaceId = searchParams.get('space');
   const noteId = searchParams.get('note');
+  const requestedPage = Number.parseInt(searchParams.get('page') || '1', 10);
+  const page = Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const selectedSubject = useMemo(
+    () => spaces.find((space) => space.id === spaceId) || null,
+    [spaces, spaceId],
+  );
+  const defaultTopic = selectedSubject?.topics?.find((topic) => topic.count > 0)?.title
+    || selectedSubject?.topics?.[0]?.title
+    || 'Other';
+  const activeTopic = searchParams.get('topic') || defaultTopic;
 
-  const selectedSubject = React.useMemo(() => {
-    if (!spaceId) return null;
-    return spaces.find(s => s.id === spaceId) || null;
-  }, [spaces, spaceId]);
-
-  const selectedNote = React.useMemo(() => {
-    if (!selectedSubject || !noteId) return null;
-    let foundNote = null;
-    selectedSubject.topics?.forEach(t => {
-      const n = (t.notes || []).find(x => (x._id || x.id) === noteId);
-      if (n) foundNote = n;
-    });
-    return foundNote;
-  }, [selectedSubject, noteId]);
-  
-  // High-level UI states
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("All");
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [collection, setCollection] = useState('all');
   const [contributeModalOpen, setContributeModalOpen] = useState(false);
-  
-  // Local storage states for joining/bookmarking
-  const [bookmarks, setBookmarks] = useState([]);
   const [joinedSpaces, setJoinedSpaces] = useState([]);
-
-  const bookmarksKey = user ? `community_bookmarks_${user._id}` : "community_bookmarks";
-  const joinedSpacesKey = user ? `cp_joined_spaces_${user._id}` : "cp_joined_spaces";
+  const { bookmarkIds: bookmarks, toggleBookmark } = useBookmarks(user?._id);
+  const joinedSpacesKey = user ? `cp_joined_spaces_${user._id}` : 'cp_joined_spaces';
 
   useEffect(() => {
     try {
-      const storedBookmarks = localStorage.getItem(bookmarksKey);
-      if (storedBookmarks) setBookmarks(JSON.parse(storedBookmarks));
-      else setBookmarks([]);
-
       const storedJoined = localStorage.getItem(joinedSpacesKey);
-      if (storedJoined) setJoinedSpaces(JSON.parse(storedJoined));
-      else setJoinedSpaces([]);
-    } catch (e) {
-      console.error("Could not read localstorage:", e);
+      setJoinedSpaces(storedJoined ? JSON.parse(storedJoined) : []);
+    } catch (error) {
+      console.error('Could not read joined Community spaces:', error);
+      setJoinedSpaces([]);
     }
-  }, [bookmarksKey, joinedSpacesKey]);
+  }, [joinedSpacesKey]);
 
-  const fetchSpaces = () => {
-    setLoading(true);
-    Promise.all([
-      api('/community-spaces'),
-      api('/community-spaces/top-contributors').catch(() => []) // fail gracefully
-    ])
-      .then(([spacesData, contributorsData]) => {
-        setSpaces(spacesData);
-        setTopContributors(contributorsData || []);
-        
-        if (user) {
-          const actualJoined = spacesData.filter(s => s.members.includes(user._id)).map(s => s.id);
-          setJoinedSpaces(actualJoined);
-          localStorage.setItem(joinedSpacesKey, JSON.stringify(actualJoined));
-        }
-
-        setLoading(false);
-      })
-      .catch(err => {
-        console.error(err);
-        setLoading(false);
-      });
-  };
+  const fetchSpaces = useCallback(async ({ showLoading = true } = {}) => {
+    if (showLoading) setLoading(true);
+    setSummaryError('');
+    try {
+      const [spacesData, contributorsData] = await Promise.all([
+        api('/community-spaces'),
+        api('/community-spaces/top-contributors').catch(() => []),
+      ]);
+      const safeSpaces = Array.isArray(spacesData) ? spacesData : [];
+      setSpaces(safeSpaces);
+      setTopContributors(Array.isArray(contributorsData) ? contributorsData : []);
+      const actualJoined = safeSpaces.filter((space) => space.isJoined).map((space) => space.id);
+      setJoinedSpaces(actualJoined);
+      localStorage.setItem(joinedSpacesKey, JSON.stringify(actualJoined));
+    } catch (error) {
+      console.error(error);
+      setSummaryError(error.message || 'Failed to load Community spaces.');
+    } finally {
+      if (showLoading) setLoading(false);
+    }
+  }, [joinedSpacesKey]);
 
   useEffect(() => {
     fetchSpaces();
-  }, []);
+  }, [fetchSpaces]);
 
-  // Remove legacy manual URL syncing since we derive state directly from URL
-
-  const toggleBookmark = (noteId) => {
-    let nextBookmarks;
-    if (bookmarks.includes(noteId)) {
-      nextBookmarks = bookmarks.filter(id => id !== noteId);
-    } else {
-      nextBookmarks = [...bookmarks, noteId];
+  useEffect(() => {
+    if (!selectedSubject) {
+      setFeed({ notes: [], page: 1, total: 0, totalPages: 0 });
+      return undefined;
     }
-    setBookmarks(nextBookmarks);
-    localStorage.setItem(bookmarksKey, JSON.stringify(nextBookmarks));
-  };
+    let active = true;
+    setFeedLoading(true);
+    setFeedError('');
+    api(communityFeedUrl(selectedSubject.id, activeTopic, page, COMMUNITY_PAGE_SIZE))
+      .then((data) => {
+        if (!active) return;
+        setFeed(data);
+        // If the count changed while the user was browsing, normalize stale URLs.
+        const lastPage = data.totalPages || 1;
+        if (page > lastPage) {
+          setSearchParams((current) => updateCommunitySearchParams(current, { page: lastPage }), { replace: true });
+        }
+      })
+      .catch((error) => {
+        if (!active) return;
+        setFeedError(error.message || 'Failed to load notes for this topic.');
+        setFeed({ notes: [], page, total: 0, totalPages: 0 });
+      })
+      .finally(() => {
+        if (active) setFeedLoading(false);
+      });
+    return () => { active = false; };
+  }, [selectedSubject?.id, activeTopic, page, feedRefreshKey]);
 
-  const toggleJoinSpace = async (spaceId) => {
-    let nextJoined;
-    if (joinedSpaces.includes(spaceId)) {
-      nextJoined = joinedSpaces.filter(id => id !== spaceId);
-    } else {
-      nextJoined = [...joinedSpaces, spaceId];
+  useEffect(() => {
+    if (!noteId) {
+      setSelectedNote(null);
+      return undefined;
     }
+    let active = true;
+    api(`/community-spaces/notes/${noteId}`)
+      .then((note) => { if (active) setSelectedNote(note); })
+      .catch((error) => {
+        if (!active) return;
+        console.error('Could not open Community note:', error);
+        setSelectedNote(null);
+        setSearchParams((current) => updateCommunitySearchParams(current, { clearNote: true }), { replace: true });
+      });
+    return () => { active = false; };
+  }, [noteId, setSearchParams]);
+
+  const refreshCommunity = useCallback(async () => {
+    await fetchSpaces({ showLoading: false });
+    setFeedRefreshKey((key) => key + 1);
+  }, [fetchSpaces]);
+
+  const toggleJoinSpace = useCallback(async (targetSpaceId) => {
+    const currentlyJoined = joinedSpaces.includes(targetSpaceId);
+    const nextJoined = currentlyJoined
+      ? joinedSpaces.filter((id) => id !== targetSpaceId)
+      : [...joinedSpaces, targetSpaceId];
+    const previousSpaces = spaces;
     setJoinedSpaces(nextJoined);
+    setSpaces((items) => items.map((space) => space.id === targetSpaceId
+      ? { ...space, isJoined: !currentlyJoined, membersCount: Math.max(0, space.membersCount + (currentlyJoined ? -1 : 1)) }
+      : space));
     localStorage.setItem(joinedSpacesKey, JSON.stringify(nextJoined));
 
     try {
-      const res = await api(`/community-spaces/${spaceId}/toggle-join`, { method: 'POST' });
-      setSpaces(prev => prev.map(s => {
-        if (s.id === spaceId) {
-          return { ...s, membersCount: res.membersCount, members: res.isJoined ? [...s.members, user._id] : s.members.filter(id => id !== user._id) };
-        }
-        return s;
-      }));
-      // No need to update selectedSubject manually anymore since it's derived from `spaces` array
-      // which is updated via setSpaces above.
-    } catch (err) {
-      console.error(err);
-      // Revert on error
-      fetchSpaces();
+      const result = await api(`/community-spaces/${targetSpaceId}/toggle-join`, { method: 'POST' });
+      setSpaces((items) => items.map((space) => space.id === targetSpaceId
+        ? { ...space, isJoined: result.isJoined, membersCount: result.membersCount }
+        : space));
+      setJoinedSpaces((items) => {
+        const updated = result.isJoined
+          ? [...new Set([...items, targetSpaceId])]
+          : items.filter((id) => id !== targetSpaceId);
+        localStorage.setItem(joinedSpacesKey, JSON.stringify(updated));
+        return updated;
+      });
+    } catch (error) {
+      console.error('Could not update Community membership:', error);
+      setSpaces(previousSpaces);
+      setJoinedSpaces(joinedSpaces);
+      localStorage.setItem(joinedSpacesKey, JSON.stringify(joinedSpaces));
     }
-  };
+  }, [joinedSpaces, joinedSpacesKey, spaces]);
+
+  const updateUrl = useCallback((updates) => {
+    setSearchParams((current) => updateCommunitySearchParams(current, updates));
+  }, [setSearchParams]);
 
   const handleSelectSpace = (space) => {
-    const params = new URLSearchParams(searchParams);
-    params.set('space', space.id);
-    setSearchParams(params);
+    const firstTopic = space.topics?.find((topic) => topic.count > 0)?.title || space.topics?.[0]?.title || 'Other';
+    updateUrl({ space: space.id, topic: firstTopic });
   };
 
-  const handleSelectNote = (note) => {
-    const params = new URLSearchParams(searchParams);
-    params.set('note', note._id || note.id);
-    setSearchParams(params);
-  };
+  const handleSelectTopic = (topic) => updateUrl({ topic });
+
+  const handlePageChange = useCallback((nextPage) => updateUrl({ page: nextPage }), [updateUrl]);
+
+  const handleSelectNote = useCallback((note) => {
+    setSelectedNote(note);
+    updateUrl({ note: note._id || note.id });
+  }, [updateUrl]);
 
   const handleCloseNote = () => {
-    const params = new URLSearchParams(searchParams);
-    params.delete('note');
-    setSearchParams(params);
+    setSelectedNote(null);
+    updateUrl({ clearNote: true });
   };
 
   const handleBackToGrid = () => {
-    const params = new URLSearchParams(searchParams);
-    params.delete('space');
-    params.delete('note');
-    setSearchParams(params);
-    setSearchQuery("");
+    updateUrl({ back: true });
+    setSearchQuery('');
   };
 
-  // Derive notes count for grid
-  const notesCountBySpace = {};
-  spaces.forEach(s => {
-    let count = 0;
-    if (s.topics) {
-      s.topics.forEach(t => count += (t.notes ? t.notes.length : 0));
-    }
-    notesCountBySpace[s.id] = count;
-  });
+  const handleSelectCollection = useCallback((nextCollection) => {
+    setCollection(nextCollection);
+    setSelectedCategory('All');
+  }, []);
+
+  const handleSelectCategory = useCallback((category) => {
+    setCollection('all');
+    setSelectedCategory(category);
+  }, []);
+
+  const resetBrowseFilters = useCallback(() => {
+    setSearchQuery('');
+    setCollection('all');
+    setSelectedCategory('All');
+  }, []);
+
+  const notesCountBySpace = useMemo(() => Object.fromEntries(spaces.map((space) => [
+    space.id,
+    (space.topics || []).reduce((sum, topic) => sum + (topic.count || 0), 0),
+  ])), [spaces]);
 
   return (
     <Layout>
-      <div className="d-flex flex-column min-vh-100" style={{ background: 'var(--edura-bg)' }}>
-
-
-        <div className="flex-grow-1 d-flex position-relative">
-          
-          <main className="flex-grow-1 min-w-0 position-relative w-100 overflow-x-hidden">
-            
-            {loading ? (
-              <GateHomepageSkeleton />
-            ) : !selectedSubject ? (
-              // 1. HOMEPAGE VIEW
-              <GateHomepageGrid 
+      <div className="app-with-sidebar myfiles-layout community-layout">
+        <CommunitySidebar
+          mode={selectedSubject ? 'space' : 'browse'}
+          spaces={spaces}
+          joinedSpaces={joinedSpaces}
+          collection={collection}
+          onSelectCollection={handleSelectCollection}
+          selectedCategory={selectedCategory}
+          onSelectCategory={handleSelectCategory}
+          space={selectedSubject}
+          topic={activeTopic}
+          onSelectTopic={handleSelectTopic}
+          onBack={handleBackToGrid}
+        />
+        <main className="categories-main myfiles-main community-main">
+          {loading ? (
+            <GateHomepageSkeleton />
+          ) : !selectedSubject ? (
+            <>
+              {summaryError && (
+                <div className="alert alert-danger d-flex align-items-center justify-content-between gap-3" role="alert">
+                  <span>{summaryError}</span>
+                  <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => fetchSpaces()}>Retry</button>
+                </div>
+              )}
+              <GateHomepageGrid
                 spaces={spaces}
                 topContributors={topContributors}
                 searchQuery={searchQuery}
                 setSearchQuery={setSearchQuery}
+                collection={collection}
                 selectedCategory={selectedCategory}
-                setSelectedCategory={setSelectedCategory}
+                onResetFilters={resetBrowseFilters}
                 onSelectSpace={handleSelectSpace}
                 joinedSpaces={joinedSpaces}
                 toggleJoinSpace={toggleJoinSpace}
                 notesCountBySpace={notesCountBySpace}
               />
-            ) : (
-              // 2. COMMUNITY DETAIL VIEW
-              <GateCommunityDetail 
-                space={selectedSubject}
-                onBack={handleBackToGrid}
-                isJoined={joinedSpaces.includes(selectedSubject.id)}
-                toggleJoinSpace={toggleJoinSpace}
-                onContribute={() => setContributeModalOpen(true)}
-                bookmarks={bookmarks}
-                toggleBookmark={toggleBookmark}
-                handleSelectNote={handleSelectNote}
-                currentUser={user}
-                refreshSpaces={fetchSpaces}
-              />
-            )}
-
-          </main>
-          
-        </div>
+            </>
+          ) : (
+            <GateCommunityDetail
+              space={selectedSubject}
+              onBack={handleBackToGrid}
+              isJoined={joinedSpaces.includes(selectedSubject.id)}
+              toggleJoinSpace={toggleJoinSpace}
+              onContribute={() => setContributeModalOpen(true)}
+              bookmarks={bookmarks}
+              toggleBookmark={toggleBookmark}
+              handleSelectNote={handleSelectNote}
+              currentUser={user}
+              topic={activeTopic}
+              notes={feed.notes || []}
+              page={page}
+              totalPages={feed.totalPages || 0}
+              totalNotes={feed.total || 0}
+              loading={feedLoading}
+              error={feedError}
+              onPageChange={handlePageChange}
+              onRefresh={refreshCommunity}
+            />
+          )}
+        </main>
       </div>
 
-      <ContributeModal 
-        isOpen={contributeModalOpen} 
-        onClose={() => setContributeModalOpen(false)} 
+      <ContributeModal
+        isOpen={contributeModalOpen}
+        onClose={() => setContributeModalOpen(false)}
         selectedSubject={selectedSubject}
+        onContributed={refreshCommunity}
       />
 
-      <SecureNoteModal 
-        isOpen={!!selectedNote}
+      <SecureNoteModal
+        isOpen={Boolean(noteId && selectedNote)}
         onClose={handleCloseNote}
         note={selectedNote}
-        currentUser={user}
       />
     </Layout>
   );

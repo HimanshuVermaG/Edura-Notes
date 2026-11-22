@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Upload, FileText, Loader2 } from 'lucide-react';
 import { api } from '../../api/client';
 
-export default function ContributeModal({ isOpen, onClose, selectedSubject }) {
+export default function ContributeModal({ isOpen, onClose, selectedSubject, onContributed }) {
   const [userNotes, setUserNotes] = useState([]);
   const [selectedNoteId, setSelectedNoteId] = useState('');
 
@@ -82,6 +82,7 @@ export default function ContributeModal({ isOpen, onClose, selectedSubject }) {
       });
 
       setSuccess(true);
+      if (onContributed) await onContributed();
 
     } catch (err) {
       setError(err.message || 'Failed to submit note.');

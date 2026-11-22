@@ -12,10 +12,16 @@ import request from 'supertest';
 import Annotation from '../models/Annotation.js';
 import Comment from '../models/Comment.js';
 import CommunitySpace from '../models/CommunitySpace.js';
+import CommunityVote from '../models/CommunityVote.js';
 import Folder from '../models/Folder.js';
 import Note from '../models/Note.js';
 import User from '../models/User.js';
 import { getUploadPath } from '../middleware/uploadMiddleware.js';
+import {
+  backfillLegacyCommunityVotes,
+  clearLegacyCommunityVotes,
+  verifyLegacyCommunityVotes,
+} from '../lib/communityVoteMigration.js';
 
 const TEST_SECRET = 'note-visibility-test-secret';
 const FILE_NAME = `visibility-fixture-${process.pid}.pdf`;
@@ -75,6 +81,8 @@ before(async () => {
   process.env.VERCEL = '1';
   process.env.JWT_SECRET = TEST_SECRET;
   process.env.MONGODB_URI = mongoUri;
+  process.env.COMMUNITY_VOTE_STORAGE = 'collection';
+  delete process.env.COMMUNITY_VOTES_PAUSED;
 
   mongoProcess = spawn('mongod', [
     '--dbpath', mongoDirectory,
@@ -108,6 +116,7 @@ beforeEach(async () => {
   await Promise.all([
     Annotation.deleteMany({}),
     Comment.deleteMany({}),
+    CommunityVote.deleteMany({}),
     Note.deleteMany({}),
     Folder.deleteMany({}),
     CommunitySpace.deleteMany({}),
@@ -206,28 +215,50 @@ test('bookmarks and Community feeds/actions filter by active visibility', async 
   const ownedPrivate = await makeNote({ isPublic: false });
   const approvedCommunity = await makeNote({ communitySpaceId: space._id, status: 'approved' });
   const pendingPublic = await makeNote({ communitySpaceId: space._id, status: 'pending', isPublic: true });
+  const adminListed = await makeNote({ communitySpaceId: space._id, status: 'rejected', listedOnExplore: true });
+  const directPublic = await makeNote({ isPublic: true });
   const trashedApproved = await makeNote({ communitySpaceId: space._id, status: 'approved', deletedAt: new Date() });
 
+  const ownerBookmarks = await request(app)
+    .get(`/api/notes/bookmarks?ids=${ownedPrivate._id}`)
+    .set(auth(ownerToken));
+  assert.deepEqual(ownerBookmarks.body.map((note) => String(note._id)), [String(ownedPrivate._id)]);
+
   const bookmarks = await request(app)
-    .get(`/api/notes/bookmarks?ids=${ownedPrivate._id},${approvedCommunity._id},${pendingPublic._id},${trashedApproved._id}`)
+    .get(`/api/notes/bookmarks?ids=${ownedPrivate._id},${approvedCommunity._id},${pendingPublic._id},${adminListed._id},${directPublic._id},${trashedApproved._id}`)
     .set(auth(viewerToken));
   assert.equal(bookmarks.status, 200);
   assert.deepEqual(
     bookmarks.body.map((note) => String(note._id)).sort(),
-    [String(approvedCommunity._id), String(pendingPublic._id)].sort(),
+    [String(approvedCommunity._id), String(pendingPublic._id), String(adminListed._id), String(directPublic._id)].sort(),
   );
 
   const spaces = await request(app).get('/api/community-spaces');
   assert.equal(spaces.status, 200);
-  const feedIds = spaces.body.flatMap((item) => item.topics.flatMap((topic) => topic.notes.map((note) => String(note._id))));
-  assert.deepEqual(feedIds, [String(approvedCommunity._id)]);
+  assert.equal(spaces.body[0].members, undefined);
+  assert.equal(spaces.body[0].topics[0].count, 1);
+  assert.equal(spaces.body[0].topics[0].notes, undefined);
+
+  const page = await request(app)
+    .get(`/api/community-spaces/${space._id}/notes?topic=General&page=1&limit=20`)
+    .set(auth(viewerToken));
+  assert.equal(page.status, 200);
+  assert.deepEqual(page.body.notes.map((note) => String(note._id)), [String(approvedCommunity._id)]);
+  assert.equal(page.body.notes[0].votes, undefined);
+  assert.equal(page.body.notes[0].score, 0);
+  assert.equal(page.body.notes[0].userVote, 0);
 
   const vote = await request(app).post('/api/community-spaces/vote').set(auth(viewerToken)).send({ noteId: trashedApproved._id, value: 1 });
   assert.equal(vote.status, 404);
+  process.env.COMMUNITY_VOTES_PAUSED = 'true';
+  const pausedVote = await request(app).post('/api/community-spaces/vote').set(auth(viewerToken)).send({ noteId: approvedCommunity._id, value: 1 });
+  delete process.env.COMMUNITY_VOTES_PAUSED;
+  assert.equal(pausedVote.status, 503);
   const comments = await request(app).get(`/api/community-spaces/notes/${trashedApproved._id}/comments`);
   assert.equal(comments.status, 404);
   const activeComments = await request(app).get(`/api/community-spaces/notes/${approvedCommunity._id}/comments`);
   assert.equal(activeComments.status, 200);
+  assert.deepEqual(activeComments.body, { items: [], hasMore: false, nextCursor: null });
   const adminNotes = await request(app)
     .get(`/api/admin/community-spaces/${space._id}/notes`)
     .set(auth(adminToken));
@@ -235,6 +266,12 @@ test('bookmarks and Community feeds/actions filter by active visibility', async 
   assert.deepEqual(adminNotes.body.map((note) => String(note._id)), [String(approvedCommunity._id)]);
   const activeVote = await request(app).post('/api/community-spaces/vote').set(auth(viewerToken)).send({ noteId: approvedCommunity._id, value: 1 });
   assert.equal(activeVote.status, 200);
+  const changedVote = await request(app).post('/api/community-spaces/vote').set(auth(viewerToken)).send({ noteId: approvedCommunity._id, value: -1 });
+  assert.deepEqual(changedVote.body, { score: -1, userVote: -1 });
+  assert.equal(await CommunityVote.countDocuments({ noteId: approvedCommunity._id, userId: viewer._id }), 1);
+  const votedNote = await request(app).get(`/api/community-spaces/notes/${approvedCommunity._id}`).set(auth(viewerToken));
+  assert.equal(votedNote.body.score, -1);
+  assert.equal(votedNote.body.userVote, -1);
   const activeComment = await request(app)
     .post(`/api/community-spaces/notes/${approvedCommunity._id}/comments`)
     .set(auth(viewerToken))
@@ -256,6 +293,273 @@ test('bookmarks and Community feeds/actions filter by active visibility', async 
   const contributors = await request(app).get('/api/community-spaces/top-contributors');
   assert.equal(contributors.status, 200);
   assert.equal(contributors.body.find((entry) => String(entry._id) === String(owner._id)).contributions, 1);
+});
+
+test('Community summary returns viewer membership without exposing member IDs', async () => {
+  const anonymousSummary = await request(app).get('/api/community-spaces');
+  assert.equal(anonymousSummary.body[0].isJoined, false);
+  assert.equal(anonymousSummary.body[0].members, undefined);
+
+  const joined = await request(app)
+    .post(`/api/community-spaces/${space._id}/toggle-join`)
+    .set(auth(viewerToken));
+  assert.equal(joined.status, 200);
+  assert.equal(joined.body.isJoined, true);
+  assert.equal(joined.body.membersCount, 1);
+
+  const viewerSummary = await request(app).get('/api/community-spaces').set(auth(viewerToken));
+  assert.equal(viewerSummary.body[0].isJoined, true);
+  assert.equal(viewerSummary.body[0].membersCount, 1);
+  assert.equal(viewerSummary.body[0].members, undefined);
+
+  const left = await request(app)
+    .post(`/api/community-spaces/${space._id}/toggle-join`)
+    .set(auth(viewerToken));
+  assert.equal(left.body.isJoined, false);
+  assert.equal(left.body.membersCount, 0);
+});
+
+test('Community topic pages use stable ordering, limit note payloads, and keep direct note links working', async () => {
+  const created = [];
+  for (let index = 0; index < 23; index += 1) {
+    created.push(await makeNote({
+      title: `Community page ${index}`,
+      communitySpaceId: space._id,
+      communityTopic: 'General',
+      status: 'approved',
+    }));
+  }
+  const tiedCreatedAt = new Date('2026-01-01T00:00:00.000Z');
+  await Note.updateMany({ _id: { $in: created.map((note) => note._id) } }, { $set: { createdAt: tiedCreatedAt } });
+
+  const first = await request(app)
+    .get(`/api/community-spaces/${space._id}/notes?topic=General&page=1&limit=20`)
+    .set(auth(viewerToken));
+  const second = await request(app)
+    .get(`/api/community-spaces/${space._id}/notes?topic=General&page=2&limit=20`)
+    .set(auth(viewerToken));
+  assert.equal(first.status, 200);
+  assert.equal(first.body.total, 23);
+  assert.equal(first.body.totalPages, 2);
+  assert.equal(first.body.notes.length, 20);
+  assert.equal(second.body.notes.length, 3);
+  assert.deepEqual(
+    [...first.body.notes, ...second.body.notes].map((note) => String(note._id)),
+    [...created].reverse().map((note) => String(note._id)),
+  );
+  assert.equal(first.body.notes[0].votes, undefined);
+  assert.equal(first.body.notes[0].score, 0);
+  const outOfRange = await request(app).get(`/api/community-spaces/${space._id}/notes?topic=General&page=999999&limit=20`);
+  assert.equal(outOfRange.status, 200);
+  assert.deepEqual(outOfRange.body.notes, []);
+  assert.equal(outOfRange.body.total, 23);
+
+  const direct = await request(app)
+    .get(`/api/community-spaces/notes/${created[0]._id}`)
+    .set(auth(viewerToken));
+  assert.equal(direct.status, 200);
+  assert.equal(String(direct.body._id), String(created[0]._id));
+  assert.equal(direct.body.userVote, 0);
+
+  const pending = await makeNote({ communitySpaceId: space._id, communityTopic: 'General', status: 'pending' });
+  assert.equal((await request(app).get(`/api/community-spaces/notes/${pending._id}`)).status, 404);
+});
+
+test('Community vote migration is repeatable, preserves the last legacy vote, and verifies before cleanup', async () => {
+  const note = await makeNote({
+    communitySpaceId: space._id,
+    votes: [
+      { userId: viewer._id, value: 1 },
+      { userId: viewer._id, value: -1 },
+      { userId: owner._id, value: 1 },
+    ],
+  });
+
+  const dryRun = await backfillLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote });
+  assert.equal(dryRun.summary.mode, 'dry-run');
+  assert.equal(dryRun.summary.votes, 2);
+  assert.equal(await CommunityVote.countDocuments({}), 0);
+
+  const applied = await backfillLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote, apply: true });
+  assert.equal(applied.summary.votes, 2);
+  const repeated = await backfillLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote, apply: true });
+  assert.equal(repeated.summary.votes, 2);
+  assert.equal(await CommunityVote.countDocuments({ noteId: note._id }), 2);
+  assert.equal((await CommunityVote.findOne({ noteId: note._id, userId: viewer._id })).value, -1);
+
+  const verified = await verifyLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote });
+  assert.equal(verified.ok, true);
+  const cleanup = await clearLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote });
+  assert.equal(cleanup.ok, true);
+  assert.equal((await Note.collection.findOne({ _id: note._id })).votes, undefined);
+  assert.equal(await CommunityVote.countDocuments({ noteId: note._id }), 2);
+});
+
+test('Community comments return chronological cursor pages and reject malformed cursors', async () => {
+  const note = await makeNote({ communitySpaceId: space._id, communityTopic: 'General', status: 'approved' });
+  const comments = [];
+  for (let index = 0; index < 31; index += 1) {
+    comments.push(await Comment.create({ noteId: note._id, userId: viewer._id, text: `Comment ${index}` }));
+  }
+  await Promise.all(comments.map((comment, index) => Comment.collection.updateOne(
+    { _id: comment._id },
+    { $set: { createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)) } },
+  )));
+
+  const newestPage = await request(app).get(`/api/community-spaces/notes/${note._id}/comments?limit=30`);
+  assert.equal(newestPage.status, 200);
+  assert.equal(newestPage.body.items.length, 30);
+  assert.equal(newestPage.body.hasMore, true);
+  assert.equal(newestPage.body.items[0].text, 'Comment 1');
+  assert.equal(newestPage.body.items[29].text, 'Comment 30');
+
+  const olderPage = await request(app)
+    .get(`/api/community-spaces/notes/${note._id}/comments?limit=30&before=${encodeURIComponent(newestPage.body.nextCursor)}`);
+  assert.equal(olderPage.status, 200);
+  assert.equal(olderPage.body.items.length, 1);
+  assert.equal(olderPage.body.items[0].text, 'Comment 0');
+  assert.equal(olderPage.body.hasMore, false);
+  assert.equal((await request(app).get(`/api/community-spaces/notes/${note._id}/comments?before=invalid`)).status, 400);
+});
+
+test('recent note sorting uses upload time, paginates consistently, and excludes Trash', async () => {
+  const olderUpload = await makeNote({ title: 'Older upload' });
+  const newerUpload = await makeNote({ title: 'Newer upload' });
+  const tiedUpload = await makeNote({ title: 'Upload with the same timestamp' });
+  const newestTrashed = await makeNote({ title: 'Newest but trashed', deletedAt: new Date() });
+  await Note.collection.updateOne(
+    { _id: olderUpload._id },
+    { $set: { createdAt: new Date('2025-01-01T00:00:00.000Z'), updatedAt: new Date('2025-03-01T00:00:00.000Z') } },
+  );
+  await Note.collection.updateOne(
+    { _id: newerUpload._id },
+    { $set: { createdAt: new Date('2025-02-01T00:00:00.000Z'), updatedAt: new Date('2025-02-01T00:00:00.000Z') } },
+  );
+  await Note.collection.updateOne(
+    { _id: tiedUpload._id },
+    { $set: { createdAt: new Date('2025-02-01T00:00:00.000Z'), updatedAt: new Date('2025-01-01T00:00:00.000Z') } },
+  );
+  await Note.collection.updateOne(
+    { _id: newestTrashed._id },
+    { $set: { createdAt: new Date('2025-04-01T00:00:00.000Z') } },
+  );
+
+  const uploadedFirstPage = await request(app)
+    .get('/api/notes?sort=uploaded&page=1&limit=1')
+    .set(auth(ownerToken));
+  assert.equal(uploadedFirstPage.status, 200);
+  assert.equal(uploadedFirstPage.body.total, 3);
+  assert.equal(String(uploadedFirstPage.body.notes[0]._id), String(tiedUpload._id));
+
+  const uploadedSecondPage = await request(app)
+    .get('/api/notes?sort=uploaded&page=2&limit=1')
+    .set(auth(ownerToken));
+  assert.equal(String(uploadedSecondPage.body.notes[0]._id), String(newerUpload._id));
+
+  const uploadedThirdPage = await request(app)
+    .get('/api/notes?sort=uploaded&page=3&limit=1')
+    .set(auth(ownerToken));
+  assert.equal(String(uploadedThirdPage.body.notes[0]._id), String(olderUpload._id));
+
+  const defaultSort = await request(app).get('/api/notes?limit=2').set(auth(ownerToken));
+  assert.equal(String(defaultSort.body.notes[0]._id), String(olderUpload._id));
+});
+
+test('storage usage includes notes in Trash until permanent deletion and accepts a zero-byte limit', async () => {
+  await makeNote({ title: 'Active storage item', size: 1200 });
+  const trashed = await makeNote({ title: 'Trashed storage item', size: 800, deletedAt: new Date(), communitySpaceId: space._id, communityTopic: 'General' });
+  await CommunityVote.create({ noteId: trashed._id, userId: viewer._id, value: 1 });
+  await makeNote({
+    title: 'Legacy stored item missing size',
+    fileName: 'notes-app/legacy-item',
+    fileUrl: 'https://res.cloudinary.com/example/legacy-item',
+    size: null,
+  });
+  await makeNote({ title: 'Drive link is external storage', driveLink: 'https://drive.google.com/file/d/example/view', size: 900 });
+  const originalLimit = owner.storageLimitBytes;
+
+  const initial = await request(app).get('/api/notes/storage').set(auth(ownerToken));
+  assert.equal(initial.status, 200);
+  assert.equal(initial.body.usedBytes, 2000);
+  assert.equal(initial.body.unmeasuredCount, 1);
+
+  await User.updateOne({ _id: owner._id }, { $set: { storageLimitBytes: 0 } });
+  const zeroLimit = await request(app).get('/api/notes/storage').set(auth(ownerToken));
+  assert.equal(zeroLimit.status, 200);
+  assert.equal(zeroLimit.body.limitBytes, 0);
+  assert.equal(zeroLimit.body.usedBytes, 2000);
+  assert.equal(zeroLimit.body.unmeasuredCount, 1);
+
+  const purged = await request(app)
+    .delete(`/api/notes/trash/purge/${trashed._id}`)
+    .set(auth(ownerToken));
+  assert.equal(purged.status, 200);
+  assert.equal(await CommunityVote.countDocuments({ noteId: trashed._id }), 0);
+  const afterPurge = await request(app).get('/api/notes/storage').set(auth(ownerToken));
+  assert.equal(afterPurge.body.usedBytes, 1200);
+  assert.equal(afterPurge.body.unmeasuredCount, 1);
+  await User.updateOne({ _id: owner._id }, { $set: { storageLimitBytes: originalLimit } });
+});
+
+test('admin storage summaries exclude byte values on external Drive links', async () => {
+  await makeNote({ title: 'App-stored bytes', size: 200 });
+  await makeNote({
+    title: 'External Drive bytes',
+    driveLink: 'https://drive.google.com/file/d/example/view',
+    size: 900,
+  });
+
+  const users = await request(app)
+    .get('/api/admin/users?search=owner%40example.test')
+    .set(auth(adminToken));
+  assert.equal(users.status, 200);
+  assert.equal(users.body.users[0].noteCount, 2);
+  assert.equal(users.body.users[0].usedBytes, 200);
+
+  const stats = await request(app).get('/api/admin/stats').set(auth(adminToken));
+  assert.equal(stats.status, 200);
+  assert.equal(stats.body.totalNotes, 2);
+  assert.equal(stats.body.totalUsedBytes, 200);
+});
+
+test('Trash listing expires notes after 30 days and supports restore, purge, and empty', async () => {
+  const expired = await makeNote({
+    title: 'Expired trash item',
+    deletedAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000),
+    communitySpaceId: space._id,
+    communityTopic: 'General',
+  });
+  await CommunityVote.create({ noteId: expired._id, userId: viewer._id, value: -1 });
+  const retained = await makeNote({ title: 'Retained trash item', deletedAt: new Date() });
+
+  const listed = await request(app).get('/api/notes/trash/list').set(auth(ownerToken));
+  assert.equal(listed.status, 200);
+  assert.deepEqual(listed.body.map((note) => String(note._id)), [String(retained._id)]);
+  assert.equal(await Note.findById(expired._id), null);
+  assert.equal(await CommunityVote.countDocuments({ noteId: expired._id }), 0);
+
+  const restored = await request(app).put(`/api/notes/trash/restore/${retained._id}`).set(auth(ownerToken));
+  assert.equal(restored.status, 200);
+  const restoredNote = await Note.findById(retained._id).lean();
+  assert.equal(restoredNote.deletedAt, null);
+  assert.ok(restoredNote.folderId);
+
+  const purged = await makeNote({ title: 'Purge this item', deletedAt: new Date() });
+  await CommunityVote.create({ noteId: purged._id, userId: viewer._id, value: 1 });
+  const purgeResponse = await request(app).delete(`/api/notes/trash/purge/${purged._id}`).set(auth(ownerToken));
+  assert.equal(purgeResponse.status, 200);
+  assert.equal(await Note.findById(purged._id), null);
+  assert.equal(await CommunityVote.countDocuments({ noteId: purged._id }), 0);
+
+  const emptyA = await makeNote({ title: 'Empty item A', deletedAt: new Date() });
+  const emptyB = await makeNote({ title: 'Empty item B', deletedAt: new Date() });
+  await CommunityVote.create({ noteId: emptyA._id, userId: viewer._id, value: 1 });
+  await CommunityVote.create({ noteId: emptyB._id, userId: viewer._id, value: -1 });
+  const emptyResponse = await request(app).post('/api/notes/trash/empty').set(auth(ownerToken));
+  assert.equal(emptyResponse.status, 200);
+  assert.equal(await Note.findById(emptyA._id), null);
+  assert.equal(await Note.findById(emptyB._id), null);
+  assert.equal(await CommunityVote.countDocuments({ noteId: { $in: [emptyA._id, emptyB._id] } }), 0);
 });
 
 test('annotations require an active note visible to the requesting owner or public viewer', async () => {

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
+import { formatBytes } from '../../utils/storage';
 import { Edit2, Trash2, CheckCircle, XCircle, FileText, X } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { useSeo } from '../../utils/seo';
@@ -263,10 +264,7 @@ export default function AdminDashboard() {
   };
 
   const { totalUsers, totalNotes, totalUsedBytes, dailyUsers, dailyNotes } = stats;
-  const BYTES_PER_MB = 1024 * 1024;
-  const totalStorageLabel = totalUsedBytes >= BYTES_PER_MB * 1024
-    ? `${(totalUsedBytes / (BYTES_PER_MB * 1024)).toFixed(1)} GB`
-    : `${(totalUsedBytes / BYTES_PER_MB).toFixed(1)} MB`;
+  const totalStorageLabel = formatBytes(totalUsedBytes);
 
   // Fill in missing dates for charts so days with 0 activity show up
   const fillMissingDates = (data) => {

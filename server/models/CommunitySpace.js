@@ -18,4 +18,6 @@ const communitySpaceSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+communitySpaceSchema.index({ members: 1 });
+
 export default mongoose.model('CommunitySpace', communitySpaceSchema);

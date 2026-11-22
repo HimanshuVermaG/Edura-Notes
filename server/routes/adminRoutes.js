@@ -5,6 +5,7 @@ import User from '../models/User.js';
 import Note from '../models/Note.js';
 import Folder from '../models/Folder.js';
 import CommunitySpace from '../models/CommunitySpace.js';
+import CommunityVote from '../models/CommunityVote.js';
 import CommunityCategory from '../models/CommunityCategory.js';
 import Comment from '../models/Comment.js';
 import Annotation from '../models/Annotation.js';
@@ -38,7 +39,21 @@ router.get('/stats', async (req, res) => {
 
     const [totalUsers, totalNotesResult, dailyUsers, dailyNotes] = await Promise.all([
       User.countDocuments(),
-      Note.aggregate([{ $group: { _id: null, count: { $sum: 1 }, usedBytes: { $sum: { $ifNull: ['$size', 0] } } } }]),
+      Note.aggregate([{
+        $group: {
+          _id: null,
+          count: { $sum: 1 },
+          usedBytes: {
+            $sum: {
+              $cond: [
+                { $in: [{ $ifNull: ['$driveLink', null] }, [null, '']] },
+                { $ifNull: ['$size', 0] },
+                0,
+              ],
+            },
+          },
+        },
+      }]),
       User.aggregate([
         { $match: { createdAt: { $gte: thirtyDaysAgo } } },
         { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, count: { $sum: 1 } } },
@@ -87,7 +102,21 @@ router.get('/users', async (req, res) => {
     const userIds = users.map((u) => u._id);
     const counts = await Note.aggregate([
       { $match: { userId: { $in: userIds } } },
-      { $group: { _id: '$userId', count: { $sum: 1 }, usedBytes: { $sum: { $ifNull: ['$size', 0] } } } },
+      {
+        $group: {
+          _id: '$userId',
+          count: { $sum: 1 },
+          usedBytes: {
+            $sum: {
+              $cond: [
+                { $in: [{ $ifNull: ['$driveLink', null] }, [null, '']] },
+                { $ifNull: ['$size', 0] },
+                0,
+              ],
+            },
+          },
+        },
+      },
     ]);
     const byUser = Object.fromEntries(counts.map((c) => [String(c._id), { count: c.count, usedBytes: c.usedBytes ?? 0 }]));
 
@@ -188,6 +217,7 @@ router.delete('/users/:userId', async (req, res) => {
     // community-space membership behind.
     await Comment.deleteMany({ $or: [{ userId }, { noteId: { $in: noteIds } }] });
     await Annotation.deleteMany({ $or: [{ userId }, { noteId: { $in: noteIds } }] });
+    await CommunityVote.deleteMany({ $or: [{ userId }, { noteId: { $in: noteIds } }] });
     await Note.updateMany({ 'votes.userId': userId }, { $pull: { votes: { userId } } });
     await CommunitySpace.updateMany(
       { members: userId },
@@ -320,6 +350,7 @@ router.delete('/notes', async (req, res) => {
       await Note.deleteOne({ _id: id });
       deleted.push(id);
     }
+    if (deleted.length) await CommunityVote.deleteMany({ noteId: { $in: deleted } });
     res.json({ message: 'Notes deleted', deleted, count: deleted.length });
   } catch (err) {
     res.status(500).json({ message: err.message || 'Failed to delete notes' });

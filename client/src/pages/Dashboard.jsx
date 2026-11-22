@@ -1,174 +1,400 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Layout from '../components/Layout';
+import MyFilesSidebar from '../components/MyFilesSidebar';
+import DriveFileTable from '../components/DriveFileTable';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { api } from '../api/client';
-import FolderNavigatorSidebar from '../components/FolderNavigatorSidebar';
-import NoteCard from '../components/NoteCard';
+import useBookmarks from '../hooks/useBookmarks';
 import { getFolderPath, normalizeFolderId } from '../utils/folderTree';
 import { useSeo } from '../utils/seo';
 
-const NOTES_PER_PAGE = 100;
+const PAGE_SIZES = [10, 20, 50, 100];
+const BOOKMARK_BATCH_SIZE = 100;
+const VALID_VIEWS = new Set(['all', 'recent', 'bookmarks', 'trash']);
+
+function noteMatchesSearch(note, query) {
+  if (!query) return true;
+  const searchable = [note.title, note.description, note.originalName]
+    .filter(Boolean)
+    .join(' ')
+    .toLocaleLowerCase();
+  return searchable.includes(query);
+}
 
 export default function Dashboard() {
   useSeo({ title: 'My Files', canonicalPath: '/dashboard', noindex: true });
   const { user } = useAuth();
+  const { addToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
-  const currentFolderId = searchParams.get('folderId');
-  const allNotesView = searchParams.get('view') === 'all';
+  const requestedView = searchParams.get('view');
+  const currentView = VALID_VIEWS.has(requestedView) ? requestedView : 'files';
+  const currentFolderId = currentView === 'files' ? searchParams.get('folderId') : null;
   const [folders, setFolders] = useState([]);
   const [notes, setNotes] = useState([]);
+  const [notesTotal, setNotesTotal] = useState(0);
+  const [trashCount, setTrashCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchInput, setSearchInput] = useState('');
-  const loadDataSeqRef = useRef(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [usedBytes, setUsedBytes] = useState(null);
+  const [limitBytes, setLimitBytes] = useState(null);
+  const [unmeasuredCount, setUnmeasuredCount] = useState(0);
+  const [storageUnavailable, setStorageUnavailable] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const loadSequence = useRef(0);
+  const { bookmarkIds, bookmarkedIds, toggleBookmark } = useBookmarks(user?._id);
+  const bookmarkKey = currentView === 'bookmarks' ? bookmarkIds.join(',') : '';
 
-  const navigateFolder = useCallback((folderId, options = {}) => {
+  const navigateView = useCallback((view = 'files', folderId = null) => {
     const next = new URLSearchParams(searchParams);
     next.delete('folderId');
     next.delete('view');
-    if (options.viewAll) next.set('view', 'all');
-    else if (folderId) next.set('folderId', String(folderId));
+    if (view !== 'files') next.set('view', view);
+    if (view === 'files' && folderId) next.set('folderId', String(folderId));
     setSearchParams(next);
-    if (options.clearSearch) {
-      setSearchQuery('');
-      setSearchInput('');
-    }
+    setPage(1);
+    setSearchQuery('');
+    setSearchInput('');
   }, [searchParams, setSearchParams]);
 
   const notesUrl = useMemo(() => {
-    const params = new URLSearchParams({ page: '1', limit: String(NOTES_PER_PAGE) });
+    const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
     const search = searchQuery.trim();
-    if (search) params.set('search', search);
-    else if (currentFolderId) params.set('folderId', currentFolderId);
-    else if (!allNotesView) return null;
+    if (currentView === 'recent') params.set('sort', 'uploaded');
+    if (search && !['bookmarks', 'trash'].includes(currentView)) params.set('search', search);
+    else if (currentView === 'files' && currentFolderId) params.set('folderId', currentFolderId);
+    else if (!['all', 'recent'].includes(currentView) && !(currentView === 'files' && search)) return null;
+    if (currentView === 'bookmarks' || currentView === 'trash') return null;
     return `/notes?${params.toString()}`;
-  }, [currentFolderId, allNotesView, searchQuery]);
+  }, [currentView, currentFolderId, searchQuery, page, pageSize]);
 
-  const loadData = useCallback(async () => {
-    const seq = ++loadDataSeqRef.current;
-    setLoading(true);
-    try {
-      // GET /folders initializes the reserved Root and Uncategorized folders
-      // and moves legacy data before the notes query is issued.
-      const foldersRes = await api('/folders');
-      if (loadDataSeqRef.current !== seq) return;
-      setFolders(foldersRes);
-      const notesRes = notesUrl ? await api(notesUrl) : { notes: [] };
-      if (loadDataSeqRef.current !== seq) return;
-      setNotes(Array.isArray(notesRes) ? notesRes : notesRes?.notes ?? []);
-    } catch {
-      if (loadDataSeqRef.current !== seq) return;
-      setFolders([]);
-      setNotes([]);
-    } finally {
-      if (loadDataSeqRef.current === seq) setLoading(false);
-    }
-  }, [notesUrl]);
+  const refreshData = useCallback(() => setRefreshVersion((value) => value + 1), []);
 
   useEffect(() => {
+    setSearchQuery('');
+    setSearchInput('');
+    setPage(1);
+  }, [currentView, currentFolderId]);
+
+  useEffect(() => {
+    const sequence = ++loadSequence.current;
+    let cancelled = false;
+    const isCurrent = () => !cancelled && loadSequence.current === sequence;
+
+    async function loadData() {
+      setLoading(true);
+      try {
+        const [folderList, storageResult] = await Promise.all([
+          api('/folders'),
+          api('/notes/storage').catch(() => null),
+        ]);
+        if (!isCurrent()) return;
+        const folderRecords = Array.isArray(folderList) ? folderList : [];
+        setFolders(folderRecords);
+        setStorageUnavailable(!storageResult);
+        setUsedBytes(storageResult?.usedBytes ?? null);
+        setLimitBytes(storageResult?.limitBytes ?? null);
+        setUnmeasuredCount(storageResult?.unmeasuredCount ?? 0);
+
+        let nextNotes = [];
+        let total = 0;
+
+        if (currentView === 'trash') {
+          const trashRecords = await api('/notes/trash/list');
+          if (!isCurrent()) return;
+          const search = searchQuery.trim().toLocaleLowerCase();
+          const allTrashRecords = Array.isArray(trashRecords) ? trashRecords : [];
+          const filtered = allTrashRecords
+            .filter((note) => noteMatchesSearch(note, search))
+            .sort((a, b) => new Date(b.deletedAt || 0) - new Date(a.deletedAt || 0));
+          setTrashCount(allTrashRecords.length);
+          total = filtered.length;
+          nextNotes = filtered.slice((page - 1) * pageSize, page * pageSize);
+        } else if (currentView === 'bookmarks') {
+          const chunks = [];
+          for (let index = 0; index < bookmarkIds.length; index += BOOKMARK_BATCH_SIZE) {
+            chunks.push(bookmarkIds.slice(index, index + BOOKMARK_BATCH_SIZE));
+          }
+          const responses = await Promise.all(chunks.map((ids) => (
+            api(`/notes/bookmarks?ids=${encodeURIComponent(ids.join(','))}`)
+          )));
+          if (!isCurrent()) return;
+          const byId = new Map(responses.flatMap((response) => Array.isArray(response) ? response : [])
+            .map((note) => [String(note._id), note]));
+          const search = searchQuery.trim().toLocaleLowerCase();
+          const ordered = bookmarkIds
+            .map((id) => byId.get(String(id)))
+            .filter((note) => note && noteMatchesSearch(note, search));
+          total = ordered.length;
+          nextNotes = ordered.slice((page - 1) * pageSize, page * pageSize);
+        } else if (notesUrl) {
+          const requestedFolderExists = !currentFolderId
+            || folderRecords.some((folder) => String(folder._id) === currentFolderId);
+          if (requestedFolderExists) {
+            const notesResponse = await api(notesUrl);
+            if (!isCurrent()) return;
+            nextNotes = Array.isArray(notesResponse) ? notesResponse : notesResponse?.notes ?? [];
+            total = Array.isArray(notesResponse) ? notesResponse.length : notesResponse?.total ?? 0;
+          }
+        }
+
+        if (!isCurrent()) return;
+        setNotes(nextNotes);
+        setNotesTotal(total);
+      } catch (error) {
+        if (!isCurrent()) return;
+        setFolders([]);
+        setNotes([]);
+        setNotesTotal(0);
+        setTrashCount(0);
+        if (currentView !== 'files' || searchQuery.trim()) {
+          addToast(error.message || 'Could not load files', 'error');
+        }
+      } finally {
+        if (isCurrent()) setLoading(false);
+      }
+    }
+
     loadData();
-  }, [loadData]);
+    return () => { cancelled = true; };
+  }, [currentView, currentFolderId, notesUrl, bookmarkKey, bookmarkIds, searchQuery, page, pageSize, refreshVersion, addToast]);
 
   useEffect(() => {
     if (loading || !currentFolderId || folders.some((folder) => String(folder._id) === currentFolderId)) return;
-    navigateFolder(null);
-  }, [folders, currentFolderId, loading, navigateFolder]);
+    navigateView('files');
+  }, [folders, currentFolderId, loading, navigateView]);
 
-  const handleSearch = () => setSearchQuery(searchInput.trim());
-  const currentFolder = folders.find((folder) => String(folder._id) === currentFolderId);
+  const handleSearch = () => {
+    setPage(1);
+    setSearchQuery(searchInput.trim());
+  };
+
   const currentFolderPath = getFolderPath(folders, currentFolderId);
-  const heading = searchQuery.trim()
+  const matchingFolders = useMemo(() => {
+    if (!['files', 'all'].includes(currentView)) return [];
+    const search = searchQuery.trim().toLocaleLowerCase();
+    let visibleFolders;
+    if (search) {
+      visibleFolders = folders.filter((folder) => folder.name?.toLocaleLowerCase().includes(search));
+    } else if (currentView === 'files' && currentFolderId) {
+      visibleFolders = folders.filter((folder) => normalizeFolderId(folder.parentId) === currentFolderId);
+    } else {
+      visibleFolders = folders.filter((folder) => !normalizeFolderId(folder.parentId));
+    }
+    const systemOrder = { root: 0, uncategorized: 1 };
+    return visibleFolders.sort((left, right) => (
+      (systemOrder[left.systemType] ?? 2) - (systemOrder[right.systemType] ?? 2)
+      || (left.name || '').localeCompare(right.name || '', undefined, { sensitivity: 'base' })
+    ));
+  }, [folders, currentView, currentFolderId, searchQuery]);
+
+  const title = searchQuery.trim()
     ? 'Search results'
-    : allNotesView
-      ? 'All Notes'
-      : currentFolder?.name || 'My Files';
-  const managePath = currentFolderId
+    : currentView === 'recent'
+      ? 'Recent'
+      : currentView === 'bookmarks'
+        ? 'Bookmarks'
+        : currentView === 'trash'
+          ? 'Trash'
+          : currentView === 'all'
+            ? 'All Notes'
+            : currentFolderPath.at(-1)?.name || 'My Files';
+
+  const managePath = currentView === 'files' && currentFolderId
     ? `/manage?folderId=${encodeURIComponent(currentFolderId)}`
-    : allNotesView
+    : currentView === 'all'
       ? '/manage?view=all'
       : '/manage';
-  const noteFolderLabel = (note) => {
-    const folderId = normalizeFolderId(note.folderId);
-    return folderId
-      ? getFolderPath(folders, folderId).map((folder) => folder.name).join(' / ')
-      : 'Uncategorized';
+
+  const breadcrumbViewLabel = currentView === 'recent'
+    ? 'Recent'
+    : currentView === 'bookmarks'
+      ? 'Bookmarks'
+      : currentView === 'trash'
+        ? 'Trash'
+        : currentView === 'all'
+          ? 'All Notes'
+          : null;
+
+  const handleSoftDelete = async (note) => {
+    if (!window.confirm(`Move “${note.title || 'this note'}” to Trash?`)) return;
+    try {
+      await api(`/notes/${note._id}`, { method: 'DELETE' });
+      addToast('Note moved to Trash', 'success');
+      refreshData();
+    } catch (error) {
+      addToast(error.message || 'Could not move note to Trash', 'error');
+    }
   };
+
+  const handleRestore = async (note) => {
+    try {
+      await api(`/notes/trash/restore/${note._id}`, { method: 'PUT' });
+      addToast('Note restored', 'success');
+      refreshData();
+    } catch (error) {
+      addToast(error.message || 'Could not restore note', 'error');
+    }
+  };
+
+  const handlePurge = async (note) => {
+    if (!window.confirm(`Permanently delete “${note.title || 'this note'}”? This cannot be undone.`)) return;
+    try {
+      await api(`/notes/trash/purge/${note._id}`, { method: 'DELETE' });
+      addToast('Note permanently deleted', 'success');
+      refreshData();
+    } catch (error) {
+      addToast(error.message || 'Could not permanently delete note', 'error');
+    }
+  };
+
+  const handleEmptyTrash = async () => {
+    if (!window.confirm('Permanently delete all notes in Trash? This cannot be undone.')) return;
+    try {
+      await api('/notes/trash/empty', { method: 'POST' });
+      addToast('Trash emptied', 'success');
+      refreshData();
+    } catch (error) {
+      addToast(error.message || 'Could not empty Trash', 'error');
+    }
+  };
+
+  const totalPages = Math.max(1, Math.ceil(notesTotal / pageSize));
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
+  const from = notesTotal === 0 ? 0 : (page - 1) * pageSize + 1;
+  const to = Math.min(page * pageSize, notesTotal);
+  const showLocations = currentView !== 'files' || Boolean(currentFolderId) || currentView === 'all' || Boolean(searchQuery.trim());
 
   return (
     <Layout>
-      <h1 className="edura-section-title">Welcome, {user?.name}</h1>
-      <p className="edura-section-subtitle mb-4">Browse your folders and notes. New folders live inside Root; unfiled uploads go to Uncategorized.</p>
-
-      <div className="mb-4 search-bar-wrap">
-        <label htmlFor="dashboard-search" className="form-label visually-hidden">Search folders and notes</label>
-        <div className="search-bar input-group" style={{ maxWidth: 400 }}>
-          <input
-            id="dashboard-search"
-            type="search"
-            className="form-control edura-form search-bar-input"
-            placeholder="Search folders and notes..."
-            value={searchInput}
-            onChange={(event) => {
-              setSearchInput(event.target.value);
-              if (!event.target.value) setSearchQuery('');
-            }}
-            onKeyDown={(event) => event.key === 'Enter' && (event.preventDefault(), handleSearch())}
-            aria-label="Search folders and notes"
-          />
-          <button type="button" className="btn btn-edura search-bar-btn" onClick={handleSearch} aria-label="Search">Search</button>
-        </div>
-      </div>
-
-      <div className="app-with-sidebar">
-        <FolderNavigatorSidebar
-          folders={folders}
+      <div className="app-with-sidebar myfiles-layout">
+        <MyFilesSidebar
+          currentView={currentView}
           currentFolderId={currentFolderId}
-          allNotesView={allNotesView}
-          searchQuery={searchQuery}
-          onNavigate={navigateFolder}
+          managePath={managePath}
+          usedBytes={usedBytes}
+          limitBytes={limitBytes}
+          unmeasuredCount={unmeasuredCount}
+          storageUnavailable={storageUnavailable}
+          onNavigateView={() => {
+            setPage(1);
+            setSearchQuery('');
+            setSearchInput('');
+          }}
         />
 
-        <main className="categories-main">
-          <div className="d-flex justify-content-between align-items-center mb-4">
-            <div>
-              <h2 className="h5 mb-0">{heading}</h2>
-              {currentFolderPath.length > 1 && !searchQuery.trim() && !allNotesView && (
-                <p className="small text-muted mb-0">{currentFolderPath.map((folder) => folder.name).join(' / ')}</p>
+        <main className="categories-main myfiles-main">
+          <div className="drive-files-header">
+            <nav className="drive-breadcrumbs" aria-label="File hierarchy">
+              <button type="button" onClick={() => navigateView('files')} className="drive-breadcrumb-link">My Files</button>
+              {currentView === 'files' ? currentFolderPath.map((folder, index) => (
+                <span className="drive-breadcrumb-part" key={folder._id}>
+                  <span aria-hidden="true">›</span>
+                  {index === currentFolderPath.length - 1 ? (
+                    <span className="drive-breadcrumb-current" aria-current="page">{folder.name}</span>
+                  ) : (
+                    <button type="button" className="drive-breadcrumb-link" onClick={() => navigateView('files', folder._id)}>{folder.name}</button>
+                  )}
+                </span>
+              )) : breadcrumbViewLabel && (
+                <span className="drive-breadcrumb-part"><span aria-hidden="true">›</span><span className="drive-breadcrumb-current" aria-current="page">{breadcrumbViewLabel}</span></span>
               )}
+            </nav>
+            <h1 className="drive-files-title">{title}</h1>
+
+            <div className="drive-files-toolbar">
+              <div className="drive-search input-group">
+                <label className="visually-hidden" htmlFor="myfiles-search">Search files and folders</label>
+                <input
+                  id="myfiles-search"
+                  className="form-control"
+                  type="search"
+                  placeholder="Search files and folders"
+                  value={searchInput}
+                  onChange={(event) => {
+                    setSearchInput(event.target.value);
+                    if (!event.target.value) {
+                      setSearchQuery('');
+                      setPage(1);
+                    }
+                  }}
+                  onKeyDown={(event) => event.key === 'Enter' && (event.preventDefault(), handleSearch())}
+                />
+                <button type="button" className="btn btn-edura" onClick={handleSearch}>Search</button>
+              </div>
+              <div className="drive-files-toolbar-actions">
+                {(currentView === 'files' || currentView === 'all') && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${currentView === 'all' ? 'btn-edura' : 'btn-outline-secondary'}`}
+                    onClick={() => navigateView(currentView === 'all' ? 'files' : 'all')}
+                  >
+                    {currentView === 'all' ? 'My Files' : 'All Notes'}
+                  </button>
+                )}
+                {currentView === 'trash' && trashCount > 0 && (
+                  <button type="button" className="btn btn-sm btn-outline-danger" onClick={handleEmptyTrash}>Empty Trash</button>
+                )}
+              </div>
             </div>
-            <Link to={managePath} className="btn btn-edura btn-sm">Manage &amp; Upload</Link>
+
+            {currentView === 'trash' && <p className="drive-view-hint">Items in Trash are permanently deleted after 30 days.</p>}
           </div>
 
           {loading ? (
-            <div className="text-center py-5">
-              <div className="spinner-border text-primary" role="status"><span className="visually-hidden">Loading...</span></div>
-            </div>
-          ) : notes.length > 0 ? (
-            <div className="row g-3">
-              {notes.map((note) => (
-                <div key={note._id} className="col-md-6 col-lg-4">
-                  <NoteCard
-                    note={note}
-                    onDeleted={loadData}
-                    folderName={searchQuery.trim() || allNotesView ? noteFolderLabel(note) : null}
-                  />
+            <div className="text-center py-5"><div className="spinner-border text-primary" role="status"><span className="visually-hidden">Loading files…</span></div></div>
+          ) : (matchingFolders.length > 0 || notes.length > 0) ? (
+            <>
+              <DriveFileTable
+                folders={folders}
+                folderRows={matchingFolders}
+                notes={notes}
+                currentUserId={user?._id}
+                dateMode={currentView === 'recent' ? 'uploaded' : currentView === 'trash' ? 'deleted' : 'modified'}
+                showLocations={showLocations}
+                bookmarkedIds={bookmarkedIds}
+                onToggleBookmark={currentView === 'trash' ? undefined : toggleBookmark}
+                onOpenFolder={(folderId) => navigateView('files', folderId)}
+                onSoftDelete={currentView === 'trash' ? undefined : handleSoftDelete}
+                trashMode={currentView === 'trash'}
+                onRestore={handleRestore}
+                onPurge={handlePurge}
+              />
+              {notesTotal > 0 && (
+                <div className="drive-pagination">
+                  <span className="small text-muted">Showing {from}–{to} of {notesTotal}</span>
+                  <div className="d-flex align-items-center gap-2">
+                    <label htmlFor="myfiles-page-size" className="visually-hidden">Files per page</label>
+                    <select id="myfiles-page-size" className="form-select form-select-sm" value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}>
+                      {PAGE_SIZES.map((size) => <option key={size} value={size}>{size} per page</option>)}
+                    </select>
+                    <button type="button" className="btn btn-sm btn-outline-secondary" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Previous</button>
+                    <span className="small text-nowrap">{page} / {totalPages}</span>
+                    <button type="button" className="btn btn-sm btn-outline-secondary" disabled={page >= totalPages} onClick={() => setPage((value) => Math.min(totalPages, value + 1))}>Next</button>
+                  </div>
                 </div>
-              ))}
-            </div>
+              )}
+            </>
           ) : (
-            <div className="edura-card p-5 text-center text-muted">
+            <div className="drive-empty-state">
               {searchQuery.trim() ? (
-                <>
-                  <p className="mb-2">No notes match “{searchQuery.trim()}”</p>
-                  <p className="small mb-0">Check the folder list for matching folder names, or try another search.</p>
-                </>
+                <><p>No files or folders match “{searchQuery.trim()}”.</p><span>Try another search or clear the search box.</span></>
+              ) : currentView === 'recent' ? (
+                <><p>No recent files yet.</p><span>Uploaded notes will appear here, newest first.</span></>
+              ) : currentView === 'bookmarks' ? (
+                <><p>No bookmarked notes yet.</p><span>Use the star on a note to save it here.</span></>
+              ) : currentView === 'trash' ? (
+                <><p>Trash is empty.</p><span>Deleted notes stay here for up to 30 days.</span></>
+              ) : currentFolderId ? (
+                <><p>This folder is empty.</p><span>Create a folder or upload a note from Manage &amp; Upload.</span><Link to={managePath} className="btn btn-edura btn-sm mt-3">Manage &amp; Upload</Link></>
               ) : (
-                <>
-                  <p className="mb-2">{currentFolderId ? 'This folder has no notes yet.' : 'Choose Root or Uncategorized to browse your files.'}</p>
-                  <p className="small mb-0">Create folders and upload files from Manage &amp; Upload.</p>
-                  <Link to={managePath} className="btn btn-edura mt-3">Open Manage &amp; Upload</Link>
-                </>
+                <><p>Your Root and Uncategorized folders are ready.</p><span>Open either folder to browse its contents, or upload a note.</span><Link to={managePath} className="btn btn-edura btn-sm mt-3">Manage &amp; Upload</Link></>
               )}
             </div>
           )}

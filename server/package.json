@@ -7,9 +7,11 @@
   "scripts": {
     "start": "node index.js",
     "dev": "node --watch index.js",
-    "test": "node --test tests/noteVisibility.test.js",
+    "test": "node --test tests/*.test.js",
     "seed:demo": "node scripts/seedDemoUser.js",
-    "seed:admin": "node scripts/seedAdminUser.js"
+    "seed:admin": "node scripts/seedAdminUser.js",
+    "backfill:storage": "node scripts/backfillNoteSizes.js",
+    "migrate:community-votes": "node scripts/migrateCommunityVotes.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

@@ -40,15 +40,16 @@ A full-stack notes app where users sign in with Google (or email/password), orga
 ## Main features
 
 - **Google or email sign-in** – JWT-based session; `ADMIN_EMAIL` auto-promotes a matching account to admin on any sign-in method.
-- **My Files (signed-in home)** – Browse the Root and Uncategorized directories, follow nested folders with breadcrumbs, and search notes and folders.
-- **Manage** – Upload PDF/images (max 10 MB) or attach a **Google Drive link** instead of a file; browse nested folders with breadcrumbs, create/rename/move folders, and manage notes; set public/private; bulk move/delete/visibility actions; **Trash** (soft-delete with 30-day auto-purge, restore, or purge immediately).
+- **My Files (signed-in home)** – A Drive-style workspace with a persistent sidebar for My Files, Recent, Bookmarks, Trash, storage usage, and Manage & Upload. Browse Root and Uncategorized as sibling top-level folders, follow nested folder breadcrumbs, search globally, and view folders and notes in a table.
+- **Recent, Bookmarks, and Trash** – Recent sorts active notes by original upload time; Bookmarks combines personal and accessible Community notes using browser-local, per-user bookmark storage; Trash supports restore, permanent deletion, and emptying, with automatic purge after 30 days.
+- **Manage & Upload** – Upload PDF/images (max 10 MB) or attach a **Google Drive link** instead of a file; browse nested folders, create/rename/move folders, and manage notes; set public/private; bulk move/delete/visibility actions. The page keeps its detailed storage display and upload-limit warning without the My Files navigation sidebar.
 - **Folders** – Nested parent/child folders with no fixed depth cap. Each user has a permanent top-level `Root` directory and a separate top-level `Uncategorized` folder. New folders default under `Root`; uploads without a selected destination go to `Uncategorized`. The My Files sidebar follows the open folder with breadcrumbs and immediate child folders.
 - **Secure note viewer** – PDF/images in-app; no copy, no print, no drag; lazy-loaded PDF pages; PDF.js worker served from app origin.
 - **Community** – Subject-based spaces (e.g. by topic/category) that users can join/leave; browse notes grouped by topic; **contribute** an existing personal note to a space (goes to `pending` review) or **remove** it back to personal-only; upvote/downvote and comment on community notes; Top Contributors leaderboard.
 - **UGC NET Score Calculator** (`/score-calculator`) – Upload a saved NTA Response Sheet + Answer Key (`.html`/`.htm` or `.mht`/`.mhtml` — both "Webpage, HTML only" and "Webpage, Single File" browser save options work), get an instant score with configurable marking scheme, section-wise breakdown, and a searchable/filterable question-wise table with CSV export and print. Runs entirely client-side — nothing is uploaded to the server.
 - **Public profiles & files** – Users can mark notes public; a profile is visible if the owner has any public/community-approved note or an admin set "List profile on Explore". Profiles show contributor badges (Contributor/Bronze/Silver/Gold by note count).
 - **Admin panel** – Separate login at `/admin/login`; user management (search, storage limit, delete, "List profile on Explore"); note moderation ("List on Explore", bulk delete); **Community admin console** on the dashboard: create/edit/delete community spaces, manage community categories, review pending community-note contributions (approve/reject, single or bulk).
-- **Storage** – Per-user limit (default 50 MB); enforced on upload; admin can change limit per user; `GET /api/notes/storage` reports usage.
+- **Storage** – Per-user limit (default 50 MB); enforced on upload; admin can change limit per user. Usage counts app-stored file bytes, including Trash; Google Drive links are excluded. `GET /api/notes/storage` reports used/allowed bytes and app-stored files with unknown sizes. Legacy sizes can be recovered with `npm run backfill:storage -- --apply` after reviewing the default dry-run report.
 - **Profile editing** – Signed-in users can edit their name, bio, and social links (GitHub/LinkedIn/Twitter/website) from a profile modal in the navbar.
 - **Sticky-note annotations** – Backend model + full CRUD API exist (`/api/annotations`, per-note and per-user scoped), but this is **not yet wired into any viewer UI** — worth knowing if you're picking up loose threads in this codebase.
 
@@ -76,9 +77,9 @@ All routes are defined in `client/src/App.jsx`. Protected routes use `ProtectedR
 
 | Path | Renders | Layout | Notes |
 |------|--------|--------|--------|
-| `/dashboard` | Dashboard | Layout | Sidebar FolderList (readOnly), search, notes by folder, NoteCard (view only) |
+| `/dashboard` | Dashboard | Layout | Shared file sidebar; My Files, Recent, Bookmarks, and Trash views; breadcrumbs, global search, Drive-style table, pagination |
 | `/home` | Redirect → `/dashboard` | — | Legacy path kept for old links |
-| `/manage` | Manage | Layout | Upload (file or Drive link), storage bar, folders (editable), notes grid/list, bulk actions, Trash |
+| `/manage` | Manage | Layout | Shared file sidebar; upload (file or Drive link), detailed storage, editable folders, notes grid/list, bulk actions |
 | `/notes/new` | Redirect → `/manage` | — | — |
 | `/notes/:id/view` | FullScreenPdfView | **No** | Secure viewer; zoom; Close → `location.state.from` or `/dashboard` |
 | `/notes/:id/edit` | EditNote | Layout | Title, description, folder, visibility, replace file / Drive link; Save/Cancel/Delete |
@@ -107,10 +108,10 @@ All routes are defined in `client/src/App.jsx`. Protected routes use `ProtectedR
 
 ## Page and feature index
 
-- **Community** (`client/src/pages/Community.jsx`) – Homepage grid of spaces (search, category filter, joined vs. discover, Top Contributors) or a space's detail view (topics sidebar, note feed, join/leave, contribute) depending on `?space=`/`?note=` query params. Notes open in a full-screen `SecureNoteModal` with comments. Voting and bookmarking (bookmarks are local-only, stored in `localStorage`) happen inline on each note card. Data from `GET /api/community-spaces` + `GET /api/community-spaces/top-contributors`.
+- **Community** (`client/src/pages/Community.jsx`) – Homepage grid of lightweight space summaries (search, category filter, joined vs. discover, Top Contributors) or a space detail view with one paginated topic feed. URL state uses `?space=&topic=&page=&note=`. Notes open in a full-screen `SecureNoteModal` with cursor-paginated comments. Voting and bookmarking happen inline; bookmarks share browser-local, per-user storage with My Files.
 - **ScoreCalculator** (`client/src/pages/ScoreCalculator.jsx`) – Upload panel (two dropzones + marking-scheme settings) → parses the saved NTA HTML client-side (`client/src/utils/scoreCalculatorEngine.js`) → renders Candidate Details, a Score Summary (stat tiles + status-colored breakdown bar), Section-wise Breakdown table, and a searchable/filterable Question-wise Detail table with CSV export and print. No backend calls.
-- **My Files** (`client/src/pages/Dashboard.jsx`) – Drive-style folder navigator with breadcrumbs and immediate child folders, global search, folder-scoped notes, and view-only NoteCards.
-- **Manage** (`client/src/pages/Manage.jsx`) – Storage card; upload form (dropzone or Drive-link mode); folder sidebar (editable); notes grid/list with sort, view mode, pagination; bulk-select mode (move/delete/visibility); Trash panel (restore, purge, empty).
+- **My Files** (`client/src/pages/Dashboard.jsx`) – Drive-style workspace with shared feature sidebar, breadcrumb hierarchy, Root and Uncategorized at top level, immediate child folders, global search, and a Name/Owner/Date/Size table. Recent, Bookmarks, and Trash are URL-backed views; Recent uses upload time, bookmarks retain saved order and load in API-sized batches, and Trash provides restore/purge/empty actions.
+- **Manage & Upload** (`client/src/pages/Manage.jsx`) – Detailed storage card; upload form (dropzone or Drive-link mode); editable nested folder browser; notes grid/list with sort, view mode, pagination; bulk-select mode (move/delete/visibility). Trash is a separate Dashboard view.
 - **EditNote** – Title, description, folder, visibility, and either replace the file or switch to/from a Drive link; Save/Cancel/Delete.
 - **FullScreenPdfView / PublicNoteView / AdminNoteView** – Full-screen `SecureNoteViewer` with zoom, no context menu/drag; pages render lazily via `IntersectionObserver`.
 - **PublicProfile** – Profile card with avatar/initials, bio, social links, contributor badge; notes by folder; search/sort/view mode.
@@ -236,7 +237,7 @@ For detailed instructions on deploying the server (Vercel/Railway/Render) and cl
 
 ### Notes & folders
 
-- **List notes:** `GET /api/notes?page=1&limit=10&folderIds=...&search=...` (auth). Only returns non-trashed notes.
+- **List notes:** `GET /api/notes?page=1&limit=10&folderIds=...&search=...&sort=uploaded` (auth). Only returns non-trashed notes. `sort=uploaded` orders by `createdAt` descending with a stable ID tie-breaker; requests without it retain the default updated-time sort.
 - **Upload:** `POST /api/notes` (multipart: `file`, or `driveLink` instead of a file, + `title, description, folderId, isPublic`). Enforces the per-user storage quota on file uploads (not on Drive links).
 - **Edit / replace file / switch to a Drive link:** `PUT /api/notes/:id`.
 - **Soft-delete / Trash:** `DELETE /api/notes/:id` moves a note to trash (`deletedAt` set); `GET /api/notes/trash/list`, `PUT /api/notes/trash/restore/:id`, `DELETE /api/notes/trash/purge/:id`, `POST /api/notes/trash/empty`. Trash auto-purges anything older than 30 days on next `trash/list` fetch. **Note:** `POST /api/notes/bulk-delete` (used by Manage's bulk actions) hard-deletes directly and bypasses trash — this is an intentional shortcut in the current implementation, not a bug to "fix" without checking with whoever relies on that bulk behavior.
@@ -245,11 +246,12 @@ For detailed instructions on deploying the server (Vercel/Railway/Render) and cl
 
 ### Community
 
-- **Browse:** `GET /api/community-spaces` (no auth) returns every space with notes grouped by topic (plus an auto-generated "Other" bucket for unmatched topics).
+- **Browse:** `GET /api/community-spaces` returns lightweight space and topic counts, `membersCount`, and viewer-specific `isJoined` when authenticated. It does not return notes or member IDs.
+- **Topic feed:** `GET /api/community-spaces/:spaceId/notes?topic=General&page=1&limit=20` returns at most 50 approved active notes, stable newest-first pagination, author details, and vote summaries. `GET /api/community-spaces/notes/:noteId` resolves direct note links.
 - **Join/leave:** `POST /api/community-spaces/:id/toggle-join` (auth).
 - **Contribute / remove a note:** `PUT /api/notes/:id/contribute` sets `communitySpaceId`/`communityTopic` and `status: 'pending'` without changing the owner's public setting. Community review controls Community visibility; an existing `isPublic` or admin `listedOnExplore` grant remains independent. `PUT /api/notes/:id/uncontribute` unlinks the note and sets `status: 'approved'` while preserving those grants.
-- **Voting:** `POST /api/community-spaces/vote` (`{ noteId, value: 1|-1|0 }`), stored as a `votes` array on `Note`.
-- **Comments:** `GET/POST /api/community-spaces/notes/:noteId/comments`, `DELETE /api/community-spaces/comments/:id` (own comment, or any comment if admin).
+- **Voting:** `POST /api/community-spaces/vote` (`{ noteId, value: 1|-1|0 }`). Votes use the `CommunityVote` collection after migration; see [vote migration steps](community-vote-migration.md). Set `COMMUNITY_VOTE_STORAGE=collection` after verification.
+- **Comments:** `GET /api/community-spaces/notes/:noteId/comments?limit=30&before=<cursor>` returns chronological cursor pages; `POST` adds a comment and `DELETE /api/community-spaces/comments/:id` deletes an own comment or any comment for admins.
 - **Admin curation:** space/category CRUD and pending-contribution review all live under `/api/admin/*` (see [API reference](#api-reference)) — the member-facing `communityRoutes.js` never creates/deletes spaces or approves contributions.
 
 ### Score Calculator
@@ -324,17 +326,17 @@ Notes Handling/
 │   │   │                   # FullScreenPdfView, PublicProfile, PublicNoteView, SignIn, AdminLogin
 │   │   │   └── admin/       # AdminDashboard, AdminUsers, AdminUserDetail, AdminNoteView
 │   │   ├── styles/         # edura.css (theme)
-│   │   └── utils/          # folderTree, sortNotes, avatar, scoreCalculatorEngine
+│   │   └── utils/          # folderTree, sortNotes, communityFeed, scoreCalculatorEngine
 │   ├── .env.example
 │   ├── package.json
 │   └── vite.config.js
 ├── server/                 # Express backend
-│   ├── lib/                 # cloudinary, cloudinaryNotes, driveHelper, storageHelper
+│   ├── lib/                 # cloudinary, drive, storage, community vote migration/storage
 │   ├── middleware/          # authMiddleware, adminMiddleware, uploadMiddleware (Multer)
-│   ├── models/               # User, Note, Folder, CommunitySpace, CommunityCategory, Comment, Annotation
+│   ├── models/               # User, Note, Folder, CommunitySpace, CommunityVote, Comment, Annotation
 │   ├── routes/                # authRoutes, adminRoutes, folderRoutes, noteRoutes,
 │   │                          # publicRoutes, communityRoutes, annotationRoutes
-│   ├── scripts/               # seedAdminUser, seedDemoUser
+│   ├── scripts/               # seed scripts, storage backfill, community vote migration
 │   ├── .env.example
 │   └── package.json
 ├── builds/                  # (generated, not committed) local deploy packages — see Scripts
@@ -351,9 +353,11 @@ Notes Handling/
 |--------|--------|-------------|
 | dev | `npm run dev` | Start server with `--watch` |
 | start | `npm start` | Start server (production) |
-| test | `npm test` | Run isolated note-visibility API tests (requires `mongod` on `PATH`) |
+| test | `npm test` | Run API and utility tests; API fixtures require `mongod` on `PATH` |
 | seed:admin | `npm run seed:admin` | Create/update admin user (uses `ADMIN_EMAIL`) |
 | seed:demo | `npm run seed:demo` | Create demo user (see script) |
+| backfill:storage | `npm run backfill:storage` / `npm run backfill:storage -- --apply` | Dry-run by default; recover missing stored-file sizes from Cloudinary or legacy local files, then optionally persist resolved sizes |
+| migrate:community-votes | `npm run migrate:community-votes` / `-- --apply` / `-- --verify` / `-- --apply --cleanup` | Backfill and verify embedded Community votes before switching to collection storage; see [migration steps](community-vote-migration.md) |
 
 ### Client (`client/`)
 
@@ -394,8 +398,8 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 
 | Method & path | Auth | Notes |
 |---|---|---|
-| `GET /` | auth | `page, limit, folderIds, search` — non-trashed only |
-| `GET /storage` | auth | `{ usedBytes, limitBytes }` |
+| `GET /` | auth | `page, limit, folderIds, search`; optional `sort=uploaded` orders by upload time — non-trashed only |
+| `GET /storage` | auth | `{ usedBytes, limitBytes, unmeasuredCount }`; usage covers app-stored files, not external Drive links |
 | `GET /bookmarks` | auth | `?ids=` — not scoped to owner, used for cross-user bookmarks |
 | `GET /:id` / `GET /:id/file` | auth | Owned note; file streams from Cloudinary, Drive link, or disk |
 | `POST /` | auth | Multipart `file` **or** `driveLink`, + `title, description, folderId, isPublic, communitySpaceId?, communityTopic?` |
@@ -419,11 +423,13 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 
 | Method & path | Auth | Notes |
 |---|---|---|
-| `GET /` | none | All spaces, notes grouped by topic |
+| `GET /` | optional | Lightweight space/topic counts and viewer membership; no note bodies or member IDs |
+| `GET /:spaceId/notes` | optional | Paginated approved active topic notes (`topic`, `page`, `limit`) with vote summaries |
+| `GET /notes/:noteId` | optional | Approved active note detail for direct links |
 | `GET /top-contributors` | none | Top 4 by approved note count |
 | `POST /:id/toggle-join` | auth | Join/leave |
 | `POST /vote` | auth | `{ noteId, value: 1\|-1\|0 }` |
-| `GET /notes/:noteId/comments` | none | — |
+| `GET /notes/:noteId/comments` | none | Cursor page, default limit 30 |
 | `POST /notes/:noteId/comments` | auth | `{ text }` |
 | `DELETE /comments/:id` | auth | Own comment, or any if admin |
 
@@ -477,7 +483,11 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 | communitySpaceId, communityTopic | set when contributed to Community |
 | status | `'approved'` \| `'pending'` \| `'rejected'` |
 | deletedAt | trash timestamp, null when active |
-| votes | `[{userId, value: 1\|-1}]` |
+| votes | Legacy embedded values retained only until vote migration cleanup |
+
+### CommunityVote
+
+`noteId`, `userId`, `value` (`1` or `-1`); unique compound index on `(noteId, userId)`.
 
 ### CommunitySpace
 

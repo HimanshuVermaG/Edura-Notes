@@ -1,5 +1,5 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { Globe, Settings, Link as LinkIcon } from 'lucide-react';
+import { Globe, Link as LinkIcon } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { getInitials } from '../utils/avatar';
@@ -115,34 +115,27 @@ export default function Layout({ children }) {
                     </NavLink>
                   </li>
                   <li className="nav-item">
-                    <NavLink className="nav-link" to="/community">
-                      Community
-                    </NavLink>
-                  </li>
-                  <li className="nav-item">
                     <NavLink className="nav-link" to="/score-calculator">
                       Score Calculator
                     </NavLink>
                   </li>
                   {user?._id && (
                     <li className="nav-item">
-                      <Link className="nav-link small" to={`/profile/${user._id}`} title="Your public profile">
+                      <NavLink className="nav-link" to={`/profile/${user._id}`} title="Your public profile">
                         Public profile
-                      </Link>
+                      </NavLink>
                     </li>
                   )}
                   <li className="d-lg-none">
                     <hr className="my-2" style={{ borderColor: 'var(--edura-border)' }} />
                   </li>
-                  <li className="nav-item d-flex align-items-center gap-2 py-2 py-lg-0 mt-2 mt-lg-0 pt-lg-0">
-                    {user?.picture ? (
-                      <img src={user.picture} alt="" className="nav-user-avatar rounded-circle" width={32} height={32} />
-                    ) : (
-                      <span className="nav-user-initials rounded-circle" aria-hidden>{getInitials(user?.name)}</span>
-                    )}
-                    <span className="nav-link text-muted small mb-0 py-0 pe-1">{user?.name}</span>
-                    <button type="button" className="btn btn-sm btn-link text-muted p-0 ms-1 me-2" onClick={() => setProfileModalOpen(true)} title="Edit Profile">
-                      <Settings size={16} />
+                  <li className="nav-item d-flex align-items-center py-2 py-lg-0 mt-2 mt-lg-0 pt-lg-0">
+                    <button type="button" className="nav-profile-button" onClick={() => setProfileModalOpen(true)} title="Edit Profile" aria-label="Edit Profile">
+                      {user?.picture ? (
+                        <img src={user.picture} alt="" className="nav-user-avatar rounded-circle" width={32} height={32} />
+                      ) : (
+                        <span className="nav-user-initials rounded-circle" aria-hidden>{getInitials(user?.name)}</span>
+                      )}
                     </button>
                   </li>
                   <li className="nav-item d-none d-lg-flex align-items-center gap-2 py-2 py-lg-0">
@@ -164,11 +157,6 @@ export default function Layout({ children }) {
                 </>
               ) : (
                 <>
-                  <li className="nav-item">
-                    <Link className="nav-link" to="/community">
-                      Community
-                    </Link>
-                  </li>
                   <li className="nav-item">
                     <Link className="nav-link" to="/score-calculator">
                       Score Calculator
