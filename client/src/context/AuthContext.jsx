@@ -58,14 +58,19 @@ export function AuthProvider({ children }) {
     fetch(getApiUrl('/auth/me'), {
       headers: { Authorization: `Bearer ${token}` },
     })
-      .then((res) => (res.ok ? res.json() : Promise.reject()))
+      .then((res) => {
+        if (res.ok) return res.json();
+        // Only a rejected token ends the session; a network error or 5xx
+        // (e.g. a serverless cold start) keeps the cached user signed in.
+        if (res.status === 401) setToken(null);
+        return null;
+      })
       .then((data) => {
+        if (!data?.user) return;
         setUser(data.user);
         localStorage.setItem(USER_KEY, JSON.stringify(data.user));
       })
-      .catch(() => {
-        setToken(null);
-      })
+      .catch(() => {})
       .finally(() => setLoading(false));
   }, [token, setToken]);
 

@@ -4,8 +4,10 @@ import Folder from '../models/Folder.js';
 import Note from '../models/Note.js';
 import { authMiddleware } from '../middleware/authMiddleware.js';
 import { ensureUserFolderStructure } from '../lib/userFolderStructure.js';
+import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
 
 const router = express.Router();
+router.param('id', rejectInvalidObjectId);
 router.use(authMiddleware);
 
 router.get('/', async (req, res) => {

@@ -33,6 +33,11 @@ router.post('/google', async (req, res) => {
     if (!payload || !payload.sub) {
       return res.status(401).json({ message: 'Invalid Google token' });
     }
+    // Accounts are linked, and ADMIN_EMAIL is promoted, by email address, so
+    // only trust an address Google has verified.
+    if (!payload.email || payload.email_verified !== true) {
+      return res.status(401).json({ message: 'Google account email is not verified' });
+    }
     const googleId = payload.sub;
     const email = (payload.email || '').trim().toLowerCase();
     const name = (payload.name || payload.email || 'User').trim();
@@ -48,6 +53,9 @@ router.post('/google', async (req, res) => {
     } else {
       user = await User.findOne({ email });
       if (user) {
+        // Google just proved who owns this email; a password set at signup was
+        // never verified and could belong to someone who squatted the address.
+        user.password = undefined;
         user.googleId = googleId;
         user.name = name;
         user.picture = picture;

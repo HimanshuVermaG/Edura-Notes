@@ -6,8 +6,10 @@ import Comment from '../models/Comment.js';
 import { authMiddleware, optionalAuthMiddleware } from '../middleware/authMiddleware.js';
 import { approvedCommunityNoteFilter } from '../lib/noteVisibility.js';
 import { getVoteSummaries, setCommunityVote } from '../lib/communityVoteStorage.js';
+import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
 
 const router = express.Router();
+router.param('noteId', rejectInvalidObjectId);
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 50;
 const COMMENT_PAGE_SIZE = 30;

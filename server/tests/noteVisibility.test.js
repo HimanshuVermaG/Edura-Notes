@@ -9,6 +9,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import request from 'supertest';
+import { OAuth2Client } from 'google-auth-library';
 import Annotation from '../models/Annotation.js';
 import Comment from '../models/Comment.js';
 import CommunitySpace from '../models/CommunitySpace.js';
@@ -82,6 +83,7 @@ before(async () => {
   process.env.JWT_SECRET = TEST_SECRET;
   process.env.MONGODB_URI = mongoUri;
   process.env.COMMUNITY_VOTE_STORAGE = 'collection';
+  process.env.GOOGLE_CLIENT_ID = 'test-google-client';
   delete process.env.COMMUNITY_VOTES_PAUSED;
 
   mongoProcess = spawn('mongod', [
@@ -213,7 +215,7 @@ test('Explore, profile note lists, and sitemap omit trashed notes', async () => 
 
 test('bookmarks and Community feeds/actions filter by active visibility', async () => {
   const ownedPrivate = await makeNote({ isPublic: false });
-  const approvedCommunity = await makeNote({ communitySpaceId: space._id, status: 'approved' });
+  const approvedCommunity = await makeNote({ communitySpaceId: space._id, communityTopic: 'General', status: 'approved' });
   const pendingPublic = await makeNote({ communitySpaceId: space._id, status: 'pending', isPublic: true });
   const adminListed = await makeNote({ communitySpaceId: space._id, status: 'rejected', listedOnExplore: true });
   const directPublic = await makeNote({ isPublic: true });
@@ -831,4 +833,106 @@ test('note upload, edit, and bulk move accept only folders owned by the caller',
   });
   assert.equal(bulkVisibility.status, 200);
   assert.equal((await Note.findById(created.body._id)).isPublic, true);
+});
+
+test('upload rejections return JSON errors instead of an HTML stack trace', async () => {
+  const tooLarge = await request(app)
+    .post('/api/notes')
+    .set(auth(ownerToken))
+    .field('title', 'Too large')
+    .attach('file', Buffer.alloc(10 * 1024 * 1024 + 1), 'big.pdf');
+  assert.equal(tooLarge.status, 413);
+  assert.match(tooLarge.headers['content-type'], /application\/json/);
+  assert.match(tooLarge.body.message, /10 MB/);
+
+  const wrongType = await request(app)
+    .post('/api/notes')
+    .set(auth(ownerToken))
+    .field('title', 'Wrong type')
+    .attach('file', Buffer.from('x'), { filename: 'run.exe', contentType: 'application/octet-stream' });
+  assert.equal(wrongType.status, 400);
+  assert.match(wrongType.headers['content-type'], /application\/json/);
+  assert.match(wrongType.body.message, /Only PDF and image files/);
+});
+
+test('contributions must target an existing Community space', async () => {
+  const note = await makeNote();
+  for (const communitySpaceId of ['bogus', String(new mongoose.Types.ObjectId())]) {
+    const contributed = await request(app)
+      .put(`/api/notes/${note._id}/contribute`)
+      .set(auth(ownerToken))
+      .send({ communitySpaceId, communityTopic: 'General' });
+    assert.equal(contributed.status, 400);
+    assert.equal((await Note.findById(note._id).lean()).status, 'approved');
+  }
+
+  const created = await request(app)
+    .post('/api/notes')
+    .set(auth(ownerToken))
+    .send({ title: 'Drive', driveLink: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/view', communitySpaceId: String(new mongoose.Types.ObjectId()) });
+  assert.equal(created.status, 400);
+
+  const valid = await request(app)
+    .put(`/api/notes/${note._id}/contribute`)
+    .set(auth(ownerToken))
+    .send({ communitySpaceId: String(space._id), communityTopic: 'General' });
+  assert.equal(valid.status, 200);
+  assert.equal(valid.body.status, 'pending');
+});
+
+test('first Google sign-in on a password account removes the unverified password', async (t) => {
+  const email = 'squatted@example.test';
+  let payload = { sub: 'google-squatted', email, email_verified: true, name: 'Real Owner' };
+  t.mock.method(OAuth2Client.prototype, 'verifyIdToken', async () => ({ getPayload: () => payload }));
+
+  const signup = await request(app)
+    .post('/api/auth/signup')
+    .send({ name: 'Squatter', email, password: 'squatter-pass' });
+  assert.equal(signup.status, 201);
+
+  payload = { ...payload, email_verified: false };
+  const unverified = await request(app).post('/api/auth/google').send({ credential: 'token' });
+  assert.equal(unverified.status, 401);
+
+  payload = { ...payload, email_verified: true };
+  const google = await request(app).post('/api/auth/google').send({ credential: 'token' });
+  assert.equal(google.status, 200);
+  assert.equal(google.body.user.email, email);
+
+  const oldPassword = await request(app)
+    .post('/api/auth/signin')
+    .send({ email, password: 'squatter-pass' });
+  assert.equal(oldPassword.status, 401);
+});
+
+test('public profile omits folders that hold no public notes', async () => {
+  await request(app).get('/api/folders').set(auth(ownerToken));
+  const shared = await makeFolder('Shared parent');
+  const publicChild = await makeFolder('Public child', owner._id, shared._id);
+  const privateFolder = await makeFolder('Secret plans');
+  await makeNote({ isPublic: true, folderId: publicChild._id });
+  await makeNote({ isPublic: false, folderId: privateFolder._id });
+
+  const profile = await request(app).get(`/api/public/profile/${owner._id}`);
+  assert.equal(profile.status, 200);
+  const names = profile.body.folders.map((folder) => folder.name);
+  assert.ok(names.includes('Shared parent'));
+  assert.ok(names.includes('Public child'));
+  assert.ok(names.includes('Root'));
+  assert.ok(names.includes('Uncategorized'));
+  assert.ok(!names.includes('Secret plans'));
+});
+
+test('malformed ids in route params return 404 JSON', async () => {
+  for (const [url, headers] of [
+    ['/api/notes/notanid', auth(ownerToken)],
+    ['/api/public/profile/notanid', {}],
+    ['/api/public/notes/notanid', {}],
+    ['/api/annotations/notanid', auth(ownerToken)],
+    ['/api/admin/users/notanid', auth(adminToken)],
+  ]) {
+    const response = await request(app).get(url).set(headers);
+    assert.equal(response.status, 404, url);
+    assert.match(response.headers['content-type'], /application\/json/, url);
+  }
 });

@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import Note from '../models/Note.js';
 import CommunityVote from '../models/CommunityVote.js';
 import Folder from '../models/Folder.js';
+import CommunitySpace from '../models/CommunitySpace.js';
 import { authMiddleware } from '../middleware/authMiddleware.js';
 import { uploadPdf, getUploadPath } from '../middleware/uploadMiddleware.js';
 import cloudinary, { isCloudinaryConfigured } from '../lib/cloudinary.js';
@@ -17,6 +18,7 @@ import {
   activeNoteFilter,
   ownerOrPublicNoteFilter,
 } from '../lib/noteVisibility.js';
+import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
 
 const CLOUDINARY_FOLDER = 'notes-app';
 const DEFAULT_STORAGE_LIMIT_BYTES = 50 * 1024 * 1024; // 50 MB
@@ -36,7 +38,13 @@ function uploadBufferToCloudinary(buffer, mimeType) {
   });
 }
 
+async function communitySpaceExists(spaceId) {
+  return mongoose.Types.ObjectId.isValid(String(spaceId))
+    && !!(await CommunitySpace.exists({ _id: String(spaceId) }));
+}
+
 const router = express.Router();
+router.param('id', rejectInvalidObjectId);
 router.use(authMiddleware);
 
 const NOTES_LIST_MAX_LIMIT = 100;
@@ -233,6 +241,9 @@ router.post('/', uploadPdf.single('file'), async (req, res) => {
     const folderId = requestedFolderId || uncategorizedFolder._id;
     
     if (!hasFile && !driveLink) return res.status(400).json({ message: 'PDF/image file OR Google Drive link is required' });
+    if (req.body.communitySpaceId && !(await communitySpaceExists(req.body.communitySpaceId))) {
+      return res.status(400).json({ message: 'Community space not found' });
+    }
     
     const limitBytes = req.user.storageLimitBytes ?? DEFAULT_STORAGE_LIMIT_BYTES;
     const usedBytes = await getUsedStorageBytes(req.user._id);
@@ -316,6 +327,9 @@ router.put('/:id/contribute', async (req, res) => {
     const { communitySpaceId, communityTopic, title, description } = req.body;
     if (!communitySpaceId || !communityTopic) {
       return res.status(400).json({ message: 'communitySpaceId and communityTopic are required' });
+    }
+    if (!(await communitySpaceExists(communitySpaceId))) {
+      return res.status(400).json({ message: 'Community space not found' });
     }
 
     const note = await Note.findOne(activeNoteFilter({ _id: req.params.id, userId: req.user._id }));

@@ -53,6 +53,12 @@ export default function CommunitySidebar({
               </button>
             ))}
           </nav>
+          <select className="form-select community-sidebar-select" aria-label="Community category" value={selectedCategory} onChange={(event) => onSelectCategory?.(event.target.value)}>
+            <option value="All">All categories</option>
+            {categories.map(([category, count]) => (
+              <option key={category} value={category}>{category} ({count})</option>
+            ))}
+          </select>
         </>
       ) : (
         <>
@@ -68,6 +74,11 @@ export default function CommunitySidebar({
               </button>
             ))}
           </nav>
+          <select className="form-select community-sidebar-select" aria-label={`${space?.name || 'Community'} topic`} value={topic || ''} onChange={(event) => onSelectTopic?.(event.target.value)}>
+            {(space?.topics || []).map((item) => (
+              <option key={item.id} value={item.title}>{item.title} ({item.count || 0})</option>
+            ))}
+          </select>
         </>
       )}
     </WorkspaceSidebar>

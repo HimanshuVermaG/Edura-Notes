@@ -17,6 +17,7 @@ import { getUsedStorageBytes } from '../lib/storageHelper.js';
 import { fetchDriveStream, extractDriveFileId } from '../lib/driveHelper.js';
 import { sanitizeFilenameForHeader } from '../lib/http.js';
 import { activeNoteFilter, approvedCommunityNoteFilter } from '../lib/noteVisibility.js';
+import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
 
 const DEFAULT_STORAGE_LIMIT_BYTES = 50 * 1024 * 1024; // 50 MB
 
@@ -28,6 +29,8 @@ function getMimeType(note) {
 }
 
 const router = express.Router();
+router.param('id', rejectInvalidObjectId);
+router.param('userId', rejectInvalidObjectId);
 router.use(authMiddleware);
 router.use(adminMiddleware);
 

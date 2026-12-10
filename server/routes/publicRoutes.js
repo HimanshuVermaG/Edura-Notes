@@ -8,6 +8,7 @@ import { getUploadPath } from '../middleware/uploadMiddleware.js';
 import { fetchDriveStream, extractDriveFileId } from '../lib/driveHelper.js';
 import { sanitizeFilenameForHeader } from '../lib/http.js';
 import { activeNoteFilter, publicNoteFilter } from '../lib/noteVisibility.js';
+import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
 
 function getMimeType(note) {
   if (note.mimeType) return note.mimeType;
@@ -17,6 +18,8 @@ function getMimeType(note) {
 }
 
 const router = express.Router();
+router.param('id', rejectInvalidObjectId);
+router.param('userId', rejectInvalidObjectId);
 
 // Base URL for absolute <loc> entries in the sitemap. Falls back to the same
 // domain used in client/index.html and client/src/utils/seo.js if
@@ -154,13 +157,27 @@ router.get('/profile/:userId', async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    const folders = await Folder.find({ userId }).sort({ order: 1, name: 1 }).lean();
+    const allFolders = await Folder.find({ userId }).sort({ order: 1, name: 1 }).lean();
     const notes = await Note.find(publicNoteFilter({ userId }))
       .populate('userId', 'name')
       .populate('folderId', 'name')
       .populate('communitySpaceId', 'name')
       .sort({ updatedAt: -1 })
       .lean();
+
+    // Send only folders the profile shows: system folders plus every folder
+    // holding a public note and its ancestors. Other folder names stay private.
+    const folderById = new Map(allFolders.map((folder) => [String(folder._id), folder]));
+    const shownIds = new Set();
+    const keepWithAncestors = (id) => {
+      while (id && folderById.has(String(id)) && !shownIds.has(String(id))) {
+        shownIds.add(String(id));
+        id = folderById.get(String(id)).parentId;
+      }
+    };
+    notes.forEach((note) => keepWithAncestors(note.folderId?._id));
+    allFolders.filter((folder) => folder.systemType).forEach((folder) => keepWithAncestors(folder._id));
+    const folders = allFolders.filter((folder) => shownIds.has(String(folder._id)));
 
     const badges = [];
     if (notes.length >= 1) badges.push({ id: 'contributor', name: 'Contributor', color: '#10b981', icon: 'Star' });

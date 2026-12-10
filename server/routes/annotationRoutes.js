@@ -3,8 +3,11 @@ import Annotation from '../models/Annotation.js';
 import Note from '../models/Note.js';
 import { authMiddleware } from '../middleware/authMiddleware.js';
 import { ownerOrPublicNoteFilter } from '../lib/noteVisibility.js';
+import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
 
 const router = express.Router();
+router.param('noteId', rejectInvalidObjectId);
+router.param('id', rejectInvalidObjectId);
 router.use(authMiddleware);
 
 // GET /api/annotations/:noteId

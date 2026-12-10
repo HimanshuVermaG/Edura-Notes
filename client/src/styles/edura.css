@@ -1007,14 +1007,14 @@ textarea:focus-visible {
 
 .upload-file-layout {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 1.5rem;
   align-items: stretch;
 }
 
 @media (max-width: 768px) {
   .upload-file-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1931,7 +1931,7 @@ textarea:focus-visible {
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 991px) {
   .app-with-sidebar {
     flex-direction: column;
   }
@@ -3068,7 +3068,7 @@ textarea:focus-visible {
   font-size: 0.85rem;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 991px) {
   .workspace-sidebar {
     flex: 0 0 auto;
     width: 100%;
@@ -3650,7 +3650,7 @@ body:has(.community-layout) {
   outline-offset: 2px;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 991px) {
   .community-layout {
     display: flex;
     flex-direction: column;
@@ -5564,28 +5564,280 @@ body:has(.community-layout) {
 /* Public profiles share the file workspace without personal management actions. */
 .public-profile-main { min-width: 0; overflow-x: clip; }
 .public-profile-section-label { margin: 0 0 .65rem; color: var(--edura-text-muted); font-size: .8rem; font-weight: 600; overflow-wrap: anywhere; }
-.public-profile-header { display: flex; align-items: flex-start; gap: 1rem; padding-bottom: 1.5rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--edura-border); }
-.public-profile-avatar { width: 64px; height: 64px; flex: 0 0 64px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; background: var(--edura-bg); color: var(--edura-text); font-size: 1.3rem; font-weight: 600; }
+.public-profile-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.25rem;
+  padding: 1.5rem;
+  margin-bottom: 1.5rem;
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: var(--edura-radius-lg);
+  background: var(--edura-gradient);
+  color: #fff;
+  box-shadow: var(--edura-shadow);
+}
+.public-profile-avatar { width: 64px; height: 64px; flex: 0 0 64px; border: 2px solid rgba(255, 255, 255, .6); border-radius: 50%; object-fit: cover; display: grid; place-items: center; background: rgba(255, 255, 255, .15); color: #fff; font-size: 1.3rem; font-weight: 600; }
 .public-profile-identity { min-width: 0; }
-.public-profile-identity h1 { font-family: var(--edura-font-display); font-size: 1.65rem; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+.public-profile-identity h1 { font-family: var(--edura-font-display); font-size: 1.65rem; line-height: 1.3; color: inherit; margin: 0 0 .35rem; overflow-wrap: anywhere; }
 .public-profile-count { color: var(--edura-text-muted); font-size: .85rem; margin: 0 0 .75rem; }
-.public-profile-bio { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .95rem; max-width: 72ch; margin: .6rem 0; }
+.public-profile-header .public-profile-count { color: #dbeafe; margin-bottom: 0; }
+.public-profile-bio { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .95rem; line-height: 1.6; max-width: 72ch; margin: .75rem 0 0; }
 .public-profile-badges, .public-profile-social { display: flex; flex-wrap: wrap; gap: .5rem .8rem; margin: .6rem 0 0; padding: 0; list-style: none; }
 .public-profile-badges li, .public-profile-social a { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; }
-.public-profile-badges li { border: 1px solid var(--edura-border); border-radius: 2rem; padding: .2rem .6rem; }
+.public-profile-badges li { border: 1px solid rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .1); border-radius: 2rem; padding: .3rem .65rem; }
+.public-profile-social a { color: #fff; padding: .25rem 0; text-underline-offset: 3px; }
+.public-profile-social a:hover { color: #dbeafe; }
+.public-profile-main .drive-files-toolbar { margin-bottom: 1rem; gap: .75rem 1rem; }
+.public-profile-main .drive-search { flex: 1 1 16rem; max-width: 34rem; }
+.public-profile-main .drive-search .input-group-text { background: var(--edura-card-bg); border-color: var(--edura-border); color: var(--edura-text-muted); }
+.public-profile-main .drive-search .form-control { background: var(--edura-card-bg); border-color: var(--edura-border); color: var(--edura-text); min-height: 2.5rem; }
+.public-profile-main .drive-search .form-control::placeholder { color: var(--edura-text-muted); opacity: 1; }
+.public-profile-main .drive-file-name-button > svg,
+.public-profile-main .drive-file-name-button:hover .drive-file-name,
+.public-profile-main .drive-file-action.bookmarked,
+.public-profile-open { color: var(--edura-sidebar-active-text); }
+.public-profile-main .drive-file-row:hover { background: var(--edura-sidebar-active-bg); }
+.public-profile-main .drive-file-table th { background: var(--edura-bg); }
+[data-theme="dark"] .public-profile-header { background: linear-gradient(135deg, #172554, #1e3a8a); }
 .public-profile-breadcrumbs { margin-bottom: 1rem; flex-wrap: wrap; overflow-wrap: anywhere; }
 .public-profile-breadcrumbs button { text-align: left; white-space: normal; }
+.public-profile-breadcrumbs [aria-current="page"] { color: var(--edura-text); font-weight: 600; }
 .public-profile-table { table-layout: fixed; }
-.public-profile-table th:first-child { width: 42%; }
+.public-profile-table th:first-child, .public-profile-table td:first-child { width: 42%; }
 .public-profile-table th:nth-child(2) { width: 18%; }
 .public-profile-table th:nth-child(3) { width: 18%; }
 .public-profile-table th:nth-child(4) { width: 10%; }
 .public-profile-table th:last-child { width: 12%; }
 .public-profile-table td { overflow-wrap: anywhere; }
-.public-profile-open { font-size: .85rem; text-decoration: none; }
+.public-profile-open { display: inline-flex; align-items: center; min-height: 2rem; padding: 0 .35rem; font-size: .85rem; text-decoration: none; }
+.public-profile-open:hover { text-decoration: underline; }
 .public-profile-workspace :is(button, a, input, select, [tabindex]):focus-visible { outline: 2px solid #3b82f6; outline-offset: 3px; }
 @media (max-width: 767px) {
-  .public-profile-header { gap: .75rem; }
+  .public-profile-header { gap: .75rem; padding: 1rem; margin-bottom: 1.25rem; }
   .public-profile-avatar { width: 48px; height: 48px; flex-basis: 48px; }
   .public-profile-identity h1 { font-size: 1.3rem; }
+}
+
+/* ===== Responsive fixes: phones (<768px) and tablets (<992px) ===== */
+
+/* Bootstrap has no min-w-0 utility, yet flex children use it to allow truncation. */
+.min-w-0 {
+  min-width: 0 !important;
+}
+
+/* Without a positioned ancestor, absolutely positioned descendants (the
+   visually-hidden "Actions" header) escape the scroll box and widen the page. */
+.drive-file-table-wrap,
+.table-responsive {
+  position: relative;
+}
+
+.edura-header .navbar.container {
+  padding-inline: 0.75rem;
+}
+
+/* With max-width: 0 the name column keeps its share and long names truncate
+   instead of stretching the whole table past its scroll box. */
+.drive-file-table td:first-child {
+  max-width: 0;
+}
+
+.community-space-heading {
+  flex-wrap: wrap;
+}
+
+.drive-breadcrumbs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.drive-breadcrumb-part {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+.drive-breadcrumb-link,
+.drive-breadcrumb-current {
+  overflow: hidden;
+  max-width: 18rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 991px) {
+  .admin-panel {
+    flex-direction: column;
+  }
+
+  .admin-sidebar {
+    flex-direction: row;
+    align-items: center;
+    width: 100%;
+  }
+
+  .admin-sidebar-brand {
+    padding: 0.65rem 1rem;
+    border-bottom: 0;
+    font-size: 1.1rem;
+  }
+
+  .admin-sidebar-nav {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    overflow-x: auto;
+  }
+
+  .admin-sidebar-link {
+    padding: 0.75rem 0.85rem;
+    border-left: 0;
+    border-bottom: 3px solid transparent;
+    white-space: nowrap;
+  }
+
+  .admin-sidebar-link.active {
+    border-bottom-color: var(--edura-primary);
+  }
+
+  .admin-sidebar-footer {
+    padding: 0.5rem 0.75rem;
+    border-top: 0;
+  }
+
+  .admin-topbar {
+    padding: 0.5rem 1rem;
+  }
+
+  .admin-content {
+    overflow: visible;
+    overflow-x: clip;
+  }
+
+  .drive-file-table,
+  .community-table.community-space-table,
+  .community-table.community-note-table {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 767px) {
+  /* Tables become stacked rows: name on top, details and actions beneath. */
+  .drive-file-table {
+    display: block;
+    width: 100%;
+  }
+
+  .drive-file-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .drive-file-table tbody {
+    display: block;
+  }
+
+  .drive-file-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.85rem;
+    padding: 0.75rem 0.9rem;
+    border-bottom: 1px solid var(--edura-border);
+  }
+
+  .drive-file-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .drive-file-table td,
+  .drive-file-table td:first-child,
+  .community-table td:first-child {
+    display: block;
+    width: auto;
+    padding: 0;
+    border: 0;
+    color: var(--edura-text-muted);
+    font-size: 0.8rem;
+  }
+
+  .drive-file-table td:first-child,
+  .community-table td:first-child {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+    color: var(--edura-text);
+    font-size: 0.86rem;
+  }
+
+  .drive-file-table td:last-child:not(:first-child) {
+    margin-left: auto;
+  }
+
+  .drive-file-table td:empty {
+    display: none;
+  }
+
+  .admin-page .table-responsive {
+    margin-inline: -0.25rem;
+  }
+}
+
+@media (max-width: 575px) {
+  .fullscreen-pdf-bar {
+    gap: 0.5rem;
+    padding: 0.4rem 0.6rem;
+  }
+
+  .fullscreen-pdf-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+    font-size: 0.9rem;
+  }
+
+  .fullscreen-pdf-bar .btn {
+    white-space: nowrap;
+  }
+
+  .fullscreen-pdf-zoom-value {
+    display: none;
+  }
+
+  .drive-breadcrumb-link,
+  .drive-breadcrumb-current {
+    max-width: 11rem;
+  }
+}
+
+/* Community sidebar: on phones/tablets categories and topics become dropdowns
+   instead of strips that scroll sideways. */
+.community-sidebar-select {
+  display: none;
+}
+
+@media (max-width: 991px) {
+  .community-sidebar {
+    flex-basis: auto;
+  }
+
+  .community-sidebar .community-sidebar-categories,
+  .community-sidebar .community-sidebar-topics {
+    display: none;
+  }
+
+  .community-sidebar-select {
+    display: block;
+    font-size: 0.9rem;
+  }
+
+  .community-sidebar .community-sidebar-navigation {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
 }
