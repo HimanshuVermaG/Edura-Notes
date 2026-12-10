@@ -7,6 +7,8 @@ import Folder from '../models/Folder.js';
 import { getUploadPath } from '../middleware/uploadMiddleware.js';
 import { fetchDriveStream, extractDriveFileId } from '../lib/driveHelper.js';
 import { sanitizeFilenameForHeader } from '../lib/http.js';
+import { activeNoteFilter, publicNoteFilter } from '../lib/noteVisibility.js';
+import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
 
 function getMimeType(note) {
   if (note.mimeType) return note.mimeType;
@@ -16,14 +18,14 @@ function getMimeType(note) {
 }
 
 const router = express.Router();
+router.param('id', rejectInvalidObjectId);
+router.param('userId', rejectInvalidObjectId);
 
 // Base URL for absolute <loc> entries in the sitemap. Falls back to the same
 // domain used in client/index.html and client/src/utils/seo.js if
 // CLIENT_ORIGIN isn't set in the server's env — set CLIENT_ORIGIN there for
 // real, this fallback is just a safety net.
 const SITE_ORIGIN = (process.env.CLIENT_ORIGIN || 'https://noteshandling.zya.me').split(',')[0].trim().replace(/\/$/, '');
-
-const NOTE_VISIBLE_TO_ANY_USER = { $or: [{ isPublic: true }, { listedOnExplore: true }, { communitySpaceId: { $ne: null }, status: 'approved' }] };
 
 function xmlEscape(str) {
   return String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
@@ -39,7 +41,7 @@ function urlEntry(loc, lastmod) {
 // approved-community) so nothing private ever ends up here.
 router.get('/sitemap.xml', async (req, res) => {
   try {
-    const visibleNotes = await Note.find(NOTE_VISIBLE_TO_ANY_USER).select('_id userId updatedAt').lean();
+    const visibleNotes = await Note.find(publicNoteFilter()).select('_id userId updatedAt').lean();
     const exploreUsers = await User.find({ profileListedOnExplore: true }).select('_id updatedAt').lean();
 
     const profileMap = new Map();
@@ -67,7 +69,7 @@ const EXPLORE_NOTES_MAX_LIMIT = 100;
 const EXPLORE_USERS_MAX_LIMIT = 100;
 
 /** Explore page: only notes explicitly approved by admin to show on explore. */
-const exploreNotesFilter = { listedOnExplore: true };
+const exploreNotesFilter = activeNoteFilter({ listedOnExplore: true });
 
 function getExploreNotesSort(sortBy) {
   const key = (sortBy || 'time').toLowerCase();
@@ -155,16 +157,27 @@ router.get('/profile/:userId', async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    const folders = await Folder.find({ userId }).sort({ order: 1, name: 1 }).lean();
-    const notes = await Note.find({
-      userId,
-      $or: [ { isPublic: true }, { listedOnExplore: true }, { communitySpaceId: { $ne: null }, status: 'approved' } ],
-    })
+    const allFolders = await Folder.find({ userId }).sort({ order: 1, name: 1 }).lean();
+    const notes = await Note.find(publicNoteFilter({ userId }))
       .populate('userId', 'name')
       .populate('folderId', 'name')
       .populate('communitySpaceId', 'name')
       .sort({ updatedAt: -1 })
       .lean();
+
+    // Send only folders the profile shows: system folders plus every folder
+    // holding a public note and its ancestors. Other folder names stay private.
+    const folderById = new Map(allFolders.map((folder) => [String(folder._id), folder]));
+    const shownIds = new Set();
+    const keepWithAncestors = (id) => {
+      while (id && folderById.has(String(id)) && !shownIds.has(String(id))) {
+        shownIds.add(String(id));
+        id = folderById.get(String(id)).parentId;
+      }
+    };
+    notes.forEach((note) => keepWithAncestors(note.folderId?._id));
+    allFolders.filter((folder) => folder.systemType).forEach((folder) => keepWithAncestors(folder._id));
+    const folders = allFolders.filter((folder) => shownIds.has(String(folder._id)));
 
     const badges = [];
     if (notes.length >= 1) badges.push({ id: 'contributor', name: 'Contributor', color: '#10b981', icon: 'Star' });
@@ -180,10 +193,7 @@ router.get('/profile/:userId', async (req, res) => {
 
 router.get('/notes/:id', async (req, res) => {
   try {
-    const note = await Note.findOne({
-      _id: req.params.id,
-      $or: [ { isPublic: true }, { listedOnExplore: true }, { communitySpaceId: { $ne: null }, status: 'approved' } ],
-    })
+    const note = await Note.findOne(publicNoteFilter({ _id: req.params.id }))
       .populate('userId', 'name')
       .populate('folderId', 'name')
       .lean();
@@ -196,10 +206,7 @@ router.get('/notes/:id', async (req, res) => {
 
 router.get('/notes/:id/file', async (req, res) => {
   try {
-    const note = await Note.findOne({
-      _id: req.params.id,
-      $or: [ { isPublic: true }, { listedOnExplore: true }, { communitySpaceId: { $ne: null }, status: 'approved' } ],
-    });
+    const note = await Note.findOne(publicNoteFilter({ _id: req.params.id }));
     if (!note) return res.status(404).json({ message: 'Note not found or private' });
     
     if (note.driveLink) {

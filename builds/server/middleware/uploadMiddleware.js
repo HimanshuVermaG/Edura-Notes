@@ -26,7 +26,9 @@ const fileFilter = (req, file, cb) => {
   if (allowedExts.includes(ext) || allowedMimes.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new Error('Only PDF and image files (JPEG, PNG, GIF, WebP) are allowed'), false);
+    const error = new Error('Only PDF and image files (JPEG, PNG, GIF, WebP) are allowed');
+    error.status = 400;
+    cb(error, false);
   }
 };
 

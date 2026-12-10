@@ -1,0 +1,938 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, beforeEach, test } from 'node:test';
+import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
+import request from 'supertest';
+import { OAuth2Client } from 'google-auth-library';
+import Annotation from '../models/Annotation.js';
+import Comment from '../models/Comment.js';
+import CommunitySpace from '../models/CommunitySpace.js';
+import CommunityVote from '../models/CommunityVote.js';
+import Folder from '../models/Folder.js';
+import Note from '../models/Note.js';
+import User from '../models/User.js';
+import { getUploadPath } from '../middleware/uploadMiddleware.js';
+import {
+  backfillLegacyCommunityVotes,
+  clearLegacyCommunityVotes,
+  verifyLegacyCommunityVotes,
+} from '../lib/communityVoteMigration.js';
+
+const TEST_SECRET = 'note-visibility-test-secret';
+const FILE_NAME = `visibility-fixture-${process.pid}.pdf`;
+
+let app;
+let mongoProcess;
+let mongoDirectory;
+let owner;
+let viewer;
+let admin;
+let ownerToken;
+let viewerToken;
+let adminToken;
+let space;
+
+async function findAvailablePort() {
+  const server = net.createServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  await new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+  return port;
+}
+
+function auth(token) {
+  return { Authorization: `Bearer ${token}` };
+}
+
+function makeNote(overrides = {}) {
+  return Note.create({
+    title: 'Visibility fixture',
+    userId: owner._id,
+    ...overrides,
+  });
+}
+
+async function makeSpace() {
+  return CommunitySpace.create({
+    name: 'Visibility Test Space',
+    code: 'VIS',
+    topics: ['General'],
+    adminId: admin._id,
+  });
+}
+
+function makeFolder(name, userId = owner._id, parentId = null) {
+  return Folder.create({ name, userId, parentId });
+}
+
+before(async () => {
+  mongoDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'notes-visibility-mongo-'));
+  const port = await findAvailablePort();
+  const mongoUri = `mongodb://127.0.0.1:${port}/notes-visibility-test?directConnection=true`;
+
+  // Set these before importing the app. VERCEL prevents index.js from opening
+  // its normal listener; MONGODB_URI always points at this disposable database.
+  process.env.VERCEL = '1';
+  process.env.JWT_SECRET = TEST_SECRET;
+  process.env.MONGODB_URI = mongoUri;
+  process.env.COMMUNITY_VOTE_STORAGE = 'collection';
+  process.env.GOOGLE_CLIENT_ID = 'test-google-client';
+  delete process.env.COMMUNITY_VOTES_PAUSED;
+
+  mongoProcess = spawn('mongod', [
+    '--dbpath', mongoDirectory,
+    '--port', String(port),
+    '--bind_ip', '127.0.0.1',
+    '--quiet',
+  ], { stdio: 'ignore' });
+
+  const exited = new Promise((_, reject) => {
+    mongoProcess.once('error', reject);
+    mongoProcess.once('exit', (code, signal) => {
+      reject(new Error(`Disposable mongod exited before tests started (${code ?? signal})`));
+    });
+  });
+  await Promise.race([
+    mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 15000 }),
+    exited,
+  ]);
+
+  ({ default: app } = await import('../index.js'));
+  owner = await User.create({ name: 'Owner', email: 'owner@example.test' });
+  viewer = await User.create({ name: 'Viewer', email: 'viewer@example.test' });
+  admin = await User.create({ name: 'Admin', email: 'admin@example.test', role: 'admin' });
+  ownerToken = jwt.sign({ userId: owner._id }, TEST_SECRET);
+  viewerToken = jwt.sign({ userId: viewer._id }, TEST_SECRET);
+  adminToken = jwt.sign({ userId: admin._id }, TEST_SECRET);
+  await fs.writeFile(getUploadPath(FILE_NAME), '%PDF-1.4\nvisibility fixture\n');
+});
+
+beforeEach(async () => {
+  await Promise.all([
+    Annotation.deleteMany({}),
+    Comment.deleteMany({}),
+    CommunityVote.deleteMany({}),
+    Note.deleteMany({}),
+    Folder.deleteMany({}),
+    CommunitySpace.deleteMany({}),
+  ]);
+  space = await makeSpace();
+});
+
+after(async () => {
+  await fs.rm(getUploadPath(FILE_NAME), { force: true });
+  await mongoose.disconnect();
+  if (mongoProcess && mongoProcess.exitCode === null) {
+    mongoProcess.kill('SIGTERM');
+    await once(mongoProcess, 'exit');
+  }
+  if (mongoDirectory) await fs.rm(mongoDirectory, { recursive: true, force: true });
+});
+
+test('public note and file routes honor independent grants and the trash override', async () => {
+  const publicNote = await makeNote({ isPublic: true, fileName: FILE_NAME, mimeType: 'application/pdf' });
+  const listedNote = await makeNote({ listedOnExplore: true });
+  const approvedNote = await makeNote({ communitySpaceId: space._id, status: 'approved' });
+  const pendingPrivate = await makeNote({ communitySpaceId: space._id, status: 'pending' });
+  const rejectedPrivate = await makeNote({ communitySpaceId: space._id, status: 'rejected' });
+  const pendingExplicitPublic = await makeNote({ communitySpaceId: space._id, status: 'pending', isPublic: true });
+  const rejectedAdminListed = await makeNote({ communitySpaceId: space._id, status: 'rejected', listedOnExplore: true });
+  const trashedPublic = await makeNote({ isPublic: true, listedOnExplore: true, fileName: FILE_NAME, deletedAt: new Date() });
+  const legacyMissingDeletedAtId = new mongoose.Types.ObjectId();
+  await Note.collection.insertOne({
+    _id: legacyMissingDeletedAtId,
+    title: 'Legacy note without deletedAt',
+    userId: owner._id,
+    isPublic: true,
+    listedOnExplore: false,
+    communitySpaceId: null,
+    status: 'approved',
+  });
+
+  for (const note of [publicNote, listedNote, approvedNote, pendingExplicitPublic, rejectedAdminListed]) {
+    assert.equal((await request(app).get(`/api/public/notes/${note._id}`)).status, 200);
+  }
+  assert.equal((await request(app).get(`/api/public/notes/${legacyMissingDeletedAtId}`)).status, 200);
+  for (const note of [pendingPrivate, rejectedPrivate, trashedPublic]) {
+    assert.equal((await request(app).get(`/api/public/notes/${note._id}`)).status, 404);
+  }
+
+  const fileResponse = await request(app).get(`/api/public/notes/${publicNote._id}/file`);
+  assert.equal(fileResponse.status, 200);
+  assert.match(fileResponse.text || fileResponse.body.toString('utf8'), /visibility fixture/);
+  assert.equal((await request(app).get(`/api/public/notes/${trashedPublic._id}/file`)).status, 404);
+});
+
+test('owner reads allow active private notes but hide trashed notes outside Trash routes', async () => {
+  const privateNote = await makeNote({ isPublic: false, fileName: FILE_NAME, mimeType: 'application/pdf' });
+  const trashedNote = await makeNote({ isPublic: false, fileName: FILE_NAME, deletedAt: new Date() });
+
+  assert.equal((await request(app).get(`/api/notes/${privateNote._id}`).set(auth(ownerToken))).status, 200);
+  assert.equal((await request(app).get(`/api/notes/${privateNote._id}/file`).set(auth(ownerToken))).status, 200);
+  assert.equal((await request(app).get(`/api/notes/${trashedNote._id}`).set(auth(ownerToken))).status, 404);
+  assert.equal((await request(app).get(`/api/notes/${trashedNote._id}/file`).set(auth(ownerToken))).status, 404);
+
+  const trashList = await request(app).get('/api/notes/trash/list').set(auth(ownerToken));
+  assert.equal(trashList.status, 200);
+  assert.ok(trashList.body.some((note) => String(note._id) === String(trashedNote._id)));
+});
+
+test('Explore, profile note lists, and sitemap omit trashed notes', async () => {
+  const listed = await makeNote({ title: 'Visibility Listed Search', listedOnExplore: true });
+  const rejectedListed = await makeNote({ title: 'Visibility Listed Rejected', communitySpaceId: space._id, status: 'rejected', listedOnExplore: true });
+  const directPublic = await makeNote({ isPublic: true });
+  const trashedListed = await makeNote({ listedOnExplore: true, deletedAt: new Date() });
+  const trashedPublic = await makeNote({ isPublic: true, deletedAt: new Date() });
+
+  const explore = await request(app).get('/api/public/explore/notes?search=Listed');
+  assert.equal(explore.status, 200);
+  assert.deepEqual(
+    explore.body.notes.map((note) => String(note._id)).sort(),
+    [String(listed._id), String(rejectedListed._id)].sort(),
+  );
+
+  const profile = await request(app).get(`/api/public/profile/${owner._id}`);
+  assert.equal(profile.status, 200);
+  const profileIds = profile.body.notes.map((note) => String(note._id));
+  assert.ok(profileIds.includes(String(listed._id)));
+  assert.ok(profileIds.includes(String(directPublic._id)));
+  assert.ok(!profileIds.includes(String(trashedListed._id)));
+  assert.ok(!profileIds.includes(String(trashedPublic._id)));
+
+  const sitemap = await request(app).get('/api/public/sitemap.xml');
+  assert.equal(sitemap.status, 200);
+  assert.match(sitemap.text, new RegExp(String(listed._id)));
+  assert.ok(!sitemap.text.includes(String(trashedListed._id)));
+  assert.ok(!sitemap.text.includes(String(trashedPublic._id)));
+});
+
+test('bookmarks and Community feeds/actions filter by active visibility', async () => {
+  const ownedPrivate = await makeNote({ isPublic: false });
+  const approvedCommunity = await makeNote({ communitySpaceId: space._id, communityTopic: 'General', status: 'approved' });
+  const pendingPublic = await makeNote({ communitySpaceId: space._id, status: 'pending', isPublic: true });
+  const adminListed = await makeNote({ communitySpaceId: space._id, status: 'rejected', listedOnExplore: true });
+  const directPublic = await makeNote({ isPublic: true });
+  const trashedApproved = await makeNote({ communitySpaceId: space._id, status: 'approved', deletedAt: new Date() });
+
+  const ownerBookmarks = await request(app)
+    .get(`/api/notes/bookmarks?ids=${ownedPrivate._id}`)
+    .set(auth(ownerToken));
+  assert.deepEqual(ownerBookmarks.body.map((note) => String(note._id)), [String(ownedPrivate._id)]);
+
+  const bookmarks = await request(app)
+    .get(`/api/notes/bookmarks?ids=${ownedPrivate._id},${approvedCommunity._id},${pendingPublic._id},${adminListed._id},${directPublic._id},${trashedApproved._id}`)
+    .set(auth(viewerToken));
+  assert.equal(bookmarks.status, 200);
+  assert.deepEqual(
+    bookmarks.body.map((note) => String(note._id)).sort(),
+    [String(approvedCommunity._id), String(pendingPublic._id), String(adminListed._id), String(directPublic._id)].sort(),
+  );
+
+  const spaces = await request(app).get('/api/community-spaces');
+  assert.equal(spaces.status, 200);
+  assert.equal(spaces.body[0].members, undefined);
+  assert.equal(spaces.body[0].topics[0].count, 1);
+  assert.equal(spaces.body[0].topics[0].notes, undefined);
+
+  const page = await request(app)
+    .get(`/api/community-spaces/${space._id}/notes?topic=General&page=1&limit=20`)
+    .set(auth(viewerToken));
+  assert.equal(page.status, 200);
+  assert.deepEqual(page.body.notes.map((note) => String(note._id)), [String(approvedCommunity._id)]);
+  assert.equal(page.body.notes[0].votes, undefined);
+  assert.equal(page.body.notes[0].score, 0);
+  assert.equal(page.body.notes[0].userVote, 0);
+
+  const vote = await request(app).post('/api/community-spaces/vote').set(auth(viewerToken)).send({ noteId: trashedApproved._id, value: 1 });
+  assert.equal(vote.status, 404);
+  process.env.COMMUNITY_VOTES_PAUSED = 'true';
+  const pausedVote = await request(app).post('/api/community-spaces/vote').set(auth(viewerToken)).send({ noteId: approvedCommunity._id, value: 1 });
+  delete process.env.COMMUNITY_VOTES_PAUSED;
+  assert.equal(pausedVote.status, 503);
+  const comments = await request(app).get(`/api/community-spaces/notes/${trashedApproved._id}/comments`);
+  assert.equal(comments.status, 404);
+  const activeComments = await request(app).get(`/api/community-spaces/notes/${approvedCommunity._id}/comments`);
+  assert.equal(activeComments.status, 200);
+  assert.deepEqual(activeComments.body, { items: [], hasMore: false, nextCursor: null });
+  const adminNotes = await request(app)
+    .get(`/api/admin/community-spaces/${space._id}/notes`)
+    .set(auth(adminToken));
+  assert.equal(adminNotes.status, 200);
+  assert.deepEqual(adminNotes.body.map((note) => String(note._id)), [String(approvedCommunity._id)]);
+  const activeVote = await request(app).post('/api/community-spaces/vote').set(auth(viewerToken)).send({ noteId: approvedCommunity._id, value: 1 });
+  assert.equal(activeVote.status, 200);
+  const changedVote = await request(app).post('/api/community-spaces/vote').set(auth(viewerToken)).send({ noteId: approvedCommunity._id, value: -1 });
+  assert.deepEqual(changedVote.body, { score: -1, userVote: -1 });
+  assert.equal(await CommunityVote.countDocuments({ noteId: approvedCommunity._id, userId: viewer._id }), 1);
+  const votedNote = await request(app).get(`/api/community-spaces/notes/${approvedCommunity._id}`).set(auth(viewerToken));
+  assert.equal(votedNote.body.score, -1);
+  assert.equal(votedNote.body.userVote, -1);
+  const activeComment = await request(app)
+    .post(`/api/community-spaces/notes/${approvedCommunity._id}/comments`)
+    .set(auth(viewerToken))
+    .send({ text: 'Visible community note comment' });
+  assert.equal(activeComment.status, 201);
+  assert.equal((await request(app)
+    .delete(`/api/community-spaces/comments/${activeComment.body._id}`)
+    .set(auth(viewerToken))).status, 200);
+
+  const trashedComment = await Comment.create({
+    noteId: trashedApproved._id,
+    userId: viewer._id,
+    text: 'Comment on a trashed note',
+  });
+  assert.equal((await request(app)
+    .delete(`/api/community-spaces/comments/${trashedComment._id}`)
+    .set(auth(viewerToken))).status, 404);
+
+  const contributors = await request(app).get('/api/community-spaces/top-contributors');
+  assert.equal(contributors.status, 200);
+  assert.equal(contributors.body.find((entry) => String(entry._id) === String(owner._id)).contributions, 1);
+});
+
+test('Community summary returns viewer membership without exposing member IDs', async () => {
+  const anonymousSummary = await request(app).get('/api/community-spaces');
+  assert.equal(anonymousSummary.body[0].isJoined, false);
+  assert.equal(anonymousSummary.body[0].members, undefined);
+
+  const joined = await request(app)
+    .post(`/api/community-spaces/${space._id}/toggle-join`)
+    .set(auth(viewerToken));
+  assert.equal(joined.status, 200);
+  assert.equal(joined.body.isJoined, true);
+  assert.equal(joined.body.membersCount, 1);
+
+  const viewerSummary = await request(app).get('/api/community-spaces').set(auth(viewerToken));
+  assert.equal(viewerSummary.body[0].isJoined, true);
+  assert.equal(viewerSummary.body[0].membersCount, 1);
+  assert.equal(viewerSummary.body[0].members, undefined);
+
+  const left = await request(app)
+    .post(`/api/community-spaces/${space._id}/toggle-join`)
+    .set(auth(viewerToken));
+  assert.equal(left.body.isJoined, false);
+  assert.equal(left.body.membersCount, 0);
+});
+
+test('Community topic pages use stable ordering, limit note payloads, and keep direct note links working', async () => {
+  const created = [];
+  for (let index = 0; index < 23; index += 1) {
+    created.push(await makeNote({
+      title: `Community page ${index}`,
+      communitySpaceId: space._id,
+      communityTopic: 'General',
+      status: 'approved',
+    }));
+  }
+  const tiedCreatedAt = new Date('2026-01-01T00:00:00.000Z');
+  await Note.updateMany({ _id: { $in: created.map((note) => note._id) } }, { $set: { createdAt: tiedCreatedAt } });
+
+  const first = await request(app)
+    .get(`/api/community-spaces/${space._id}/notes?topic=General&page=1&limit=20`)
+    .set(auth(viewerToken));
+  const second = await request(app)
+    .get(`/api/community-spaces/${space._id}/notes?topic=General&page=2&limit=20`)
+    .set(auth(viewerToken));
+  assert.equal(first.status, 200);
+  assert.equal(first.body.total, 23);
+  assert.equal(first.body.totalPages, 2);
+  assert.equal(first.body.notes.length, 20);
+  assert.equal(second.body.notes.length, 3);
+  assert.deepEqual(
+    [...first.body.notes, ...second.body.notes].map((note) => String(note._id)),
+    [...created].reverse().map((note) => String(note._id)),
+  );
+  assert.equal(first.body.notes[0].votes, undefined);
+  assert.equal(first.body.notes[0].score, 0);
+  const outOfRange = await request(app).get(`/api/community-spaces/${space._id}/notes?topic=General&page=999999&limit=20`);
+  assert.equal(outOfRange.status, 200);
+  assert.deepEqual(outOfRange.body.notes, []);
+  assert.equal(outOfRange.body.total, 23);
+
+  const direct = await request(app)
+    .get(`/api/community-spaces/notes/${created[0]._id}`)
+    .set(auth(viewerToken));
+  assert.equal(direct.status, 200);
+  assert.equal(String(direct.body._id), String(created[0]._id));
+  assert.equal(direct.body.userVote, 0);
+
+  const pending = await makeNote({ communitySpaceId: space._id, communityTopic: 'General', status: 'pending' });
+  assert.equal((await request(app).get(`/api/community-spaces/notes/${pending._id}`)).status, 404);
+});
+
+test('Community vote migration is repeatable, preserves the last legacy vote, and verifies before cleanup', async () => {
+  const note = await makeNote({
+    communitySpaceId: space._id,
+    votes: [
+      { userId: viewer._id, value: 1 },
+      { userId: viewer._id, value: -1 },
+      { userId: owner._id, value: 1 },
+    ],
+  });
+
+  const dryRun = await backfillLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote });
+  assert.equal(dryRun.summary.mode, 'dry-run');
+  assert.equal(dryRun.summary.votes, 2);
+  assert.equal(await CommunityVote.countDocuments({}), 0);
+
+  const applied = await backfillLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote, apply: true });
+  assert.equal(applied.summary.votes, 2);
+  const repeated = await backfillLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote, apply: true });
+  assert.equal(repeated.summary.votes, 2);
+  assert.equal(await CommunityVote.countDocuments({ noteId: note._id }), 2);
+  assert.equal((await CommunityVote.findOne({ noteId: note._id, userId: viewer._id })).value, -1);
+
+  const verified = await verifyLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote });
+  assert.equal(verified.ok, true);
+  const cleanup = await clearLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote });
+  assert.equal(cleanup.ok, true);
+  assert.equal((await Note.collection.findOne({ _id: note._id })).votes, undefined);
+  assert.equal(await CommunityVote.countDocuments({ noteId: note._id }), 2);
+});
+
+test('Community comments return chronological cursor pages and reject malformed cursors', async () => {
+  const note = await makeNote({ communitySpaceId: space._id, communityTopic: 'General', status: 'approved' });
+  const comments = [];
+  for (let index = 0; index < 31; index += 1) {
+    comments.push(await Comment.create({ noteId: note._id, userId: viewer._id, text: `Comment ${index}` }));
+  }
+  await Promise.all(comments.map((comment, index) => Comment.collection.updateOne(
+    { _id: comment._id },
+    { $set: { createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)) } },
+  )));
+
+  const newestPage = await request(app).get(`/api/community-spaces/notes/${note._id}/comments?limit=30`);
+  assert.equal(newestPage.status, 200);
+  assert.equal(newestPage.body.items.length, 30);
+  assert.equal(newestPage.body.hasMore, true);
+  assert.equal(newestPage.body.items[0].text, 'Comment 1');
+  assert.equal(newestPage.body.items[29].text, 'Comment 30');
+
+  const olderPage = await request(app)
+    .get(`/api/community-spaces/notes/${note._id}/comments?limit=30&before=${encodeURIComponent(newestPage.body.nextCursor)}`);
+  assert.equal(olderPage.status, 200);
+  assert.equal(olderPage.body.items.length, 1);
+  assert.equal(olderPage.body.items[0].text, 'Comment 0');
+  assert.equal(olderPage.body.hasMore, false);
+  assert.equal((await request(app).get(`/api/community-spaces/notes/${note._id}/comments?before=invalid`)).status, 400);
+});
+
+test('recent note sorting uses upload time, paginates consistently, and excludes Trash', async () => {
+  const olderUpload = await makeNote({ title: 'Older upload' });
+  const newerUpload = await makeNote({ title: 'Newer upload' });
+  const tiedUpload = await makeNote({ title: 'Upload with the same timestamp' });
+  const newestTrashed = await makeNote({ title: 'Newest but trashed', deletedAt: new Date() });
+  await Note.collection.updateOne(
+    { _id: olderUpload._id },
+    { $set: { createdAt: new Date('2025-01-01T00:00:00.000Z'), updatedAt: new Date('2025-03-01T00:00:00.000Z') } },
+  );
+  await Note.collection.updateOne(
+    { _id: newerUpload._id },
+    { $set: { createdAt: new Date('2025-02-01T00:00:00.000Z'), updatedAt: new Date('2025-02-01T00:00:00.000Z') } },
+  );
+  await Note.collection.updateOne(
+    { _id: tiedUpload._id },
+    { $set: { createdAt: new Date('2025-02-01T00:00:00.000Z'), updatedAt: new Date('2025-01-01T00:00:00.000Z') } },
+  );
+  await Note.collection.updateOne(
+    { _id: newestTrashed._id },
+    { $set: { createdAt: new Date('2025-04-01T00:00:00.000Z') } },
+  );
+
+  const uploadedFirstPage = await request(app)
+    .get('/api/notes?sort=uploaded&page=1&limit=1')
+    .set(auth(ownerToken));
+  assert.equal(uploadedFirstPage.status, 200);
+  assert.equal(uploadedFirstPage.body.total, 3);
+  assert.equal(String(uploadedFirstPage.body.notes[0]._id), String(tiedUpload._id));
+
+  const uploadedSecondPage = await request(app)
+    .get('/api/notes?sort=uploaded&page=2&limit=1')
+    .set(auth(ownerToken));
+  assert.equal(String(uploadedSecondPage.body.notes[0]._id), String(newerUpload._id));
+
+  const uploadedThirdPage = await request(app)
+    .get('/api/notes?sort=uploaded&page=3&limit=1')
+    .set(auth(ownerToken));
+  assert.equal(String(uploadedThirdPage.body.notes[0]._id), String(olderUpload._id));
+
+  const defaultSort = await request(app).get('/api/notes?limit=2').set(auth(ownerToken));
+  assert.equal(String(defaultSort.body.notes[0]._id), String(olderUpload._id));
+});
+
+test('storage usage includes notes in Trash until permanent deletion and accepts a zero-byte limit', async () => {
+  await makeNote({ title: 'Active storage item', size: 1200 });
+  const trashed = await makeNote({ title: 'Trashed storage item', size: 800, deletedAt: new Date(), communitySpaceId: space._id, communityTopic: 'General' });
+  await CommunityVote.create({ noteId: trashed._id, userId: viewer._id, value: 1 });
+  await makeNote({
+    title: 'Legacy stored item missing size',
+    fileName: 'notes-app/legacy-item',
+    fileUrl: 'https://res.cloudinary.com/example/legacy-item',
+    size: null,
+  });
+  await makeNote({ title: 'Drive link is external storage', driveLink: 'https://drive.google.com/file/d/example/view', size: 900 });
+  const originalLimit = owner.storageLimitBytes;
+
+  const initial = await request(app).get('/api/notes/storage').set(auth(ownerToken));
+  assert.equal(initial.status, 200);
+  assert.equal(initial.body.usedBytes, 2000);
+  assert.equal(initial.body.unmeasuredCount, 1);
+
+  await User.updateOne({ _id: owner._id }, { $set: { storageLimitBytes: 0 } });
+  const zeroLimit = await request(app).get('/api/notes/storage').set(auth(ownerToken));
+  assert.equal(zeroLimit.status, 200);
+  assert.equal(zeroLimit.body.limitBytes, 0);
+  assert.equal(zeroLimit.body.usedBytes, 2000);
+  assert.equal(zeroLimit.body.unmeasuredCount, 1);
+
+  const purged = await request(app)
+    .delete(`/api/notes/trash/purge/${trashed._id}`)
+    .set(auth(ownerToken));
+  assert.equal(purged.status, 200);
+  assert.equal(await CommunityVote.countDocuments({ noteId: trashed._id }), 0);
+  const afterPurge = await request(app).get('/api/notes/storage').set(auth(ownerToken));
+  assert.equal(afterPurge.body.usedBytes, 1200);
+  assert.equal(afterPurge.body.unmeasuredCount, 1);
+  await User.updateOne({ _id: owner._id }, { $set: { storageLimitBytes: originalLimit } });
+});
+
+test('admin storage summaries exclude byte values on external Drive links', async () => {
+  await makeNote({ title: 'App-stored bytes', size: 200 });
+  await makeNote({
+    title: 'External Drive bytes',
+    driveLink: 'https://drive.google.com/file/d/example/view',
+    size: 900,
+  });
+
+  const users = await request(app)
+    .get('/api/admin/users?search=owner%40example.test')
+    .set(auth(adminToken));
+  assert.equal(users.status, 200);
+  assert.equal(users.body.users[0].noteCount, 2);
+  assert.equal(users.body.users[0].usedBytes, 200);
+
+  const stats = await request(app).get('/api/admin/stats').set(auth(adminToken));
+  assert.equal(stats.status, 200);
+  assert.equal(stats.body.totalNotes, 2);
+  assert.equal(stats.body.totalUsedBytes, 200);
+});
+
+test('Trash listing expires notes after 30 days and supports restore, purge, and empty', async () => {
+  const expired = await makeNote({
+    title: 'Expired trash item',
+    deletedAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000),
+    communitySpaceId: space._id,
+    communityTopic: 'General',
+  });
+  await CommunityVote.create({ noteId: expired._id, userId: viewer._id, value: -1 });
+  const retained = await makeNote({ title: 'Retained trash item', deletedAt: new Date() });
+
+  const listed = await request(app).get('/api/notes/trash/list').set(auth(ownerToken));
+  assert.equal(listed.status, 200);
+  assert.deepEqual(listed.body.map((note) => String(note._id)), [String(retained._id)]);
+  assert.equal(await Note.findById(expired._id), null);
+  assert.equal(await CommunityVote.countDocuments({ noteId: expired._id }), 0);
+
+  const restored = await request(app).put(`/api/notes/trash/restore/${retained._id}`).set(auth(ownerToken));
+  assert.equal(restored.status, 200);
+  const restoredNote = await Note.findById(retained._id).lean();
+  assert.equal(restoredNote.deletedAt, null);
+  assert.ok(restoredNote.folderId);
+
+  const purged = await makeNote({ title: 'Purge this item', deletedAt: new Date() });
+  await CommunityVote.create({ noteId: purged._id, userId: viewer._id, value: 1 });
+  const purgeResponse = await request(app).delete(`/api/notes/trash/purge/${purged._id}`).set(auth(ownerToken));
+  assert.equal(purgeResponse.status, 200);
+  assert.equal(await Note.findById(purged._id), null);
+  assert.equal(await CommunityVote.countDocuments({ noteId: purged._id }), 0);
+
+  const emptyA = await makeNote({ title: 'Empty item A', deletedAt: new Date() });
+  const emptyB = await makeNote({ title: 'Empty item B', deletedAt: new Date() });
+  await CommunityVote.create({ noteId: emptyA._id, userId: viewer._id, value: 1 });
+  await CommunityVote.create({ noteId: emptyB._id, userId: viewer._id, value: -1 });
+  const emptyResponse = await request(app).post('/api/notes/trash/empty').set(auth(ownerToken));
+  assert.equal(emptyResponse.status, 200);
+  assert.equal(await Note.findById(emptyA._id), null);
+  assert.equal(await Note.findById(emptyB._id), null);
+  assert.equal(await CommunityVote.countDocuments({ noteId: { $in: [emptyA._id, emptyB._id] } }), 0);
+});
+
+test('annotations require an active note visible to the requesting owner or public viewer', async () => {
+  const privateNote = await makeNote({ isPublic: false });
+  const publicNote = await makeNote({ isPublic: true });
+  const trashedNote = await makeNote({ isPublic: true, deletedAt: new Date() });
+
+  const annotations = await request(app).get(`/api/annotations/${privateNote._id}`).set(auth(ownerToken));
+  assert.equal(annotations.status, 200);
+  assert.equal((await request(app).get(`/api/annotations/${privateNote._id}`).set(auth(viewerToken))).status, 404);
+  assert.equal((await request(app).get(`/api/annotations/${publicNote._id}`).set(auth(viewerToken))).status, 200);
+  assert.equal((await request(app).get(`/api/annotations/${trashedNote._id}`).set(auth(ownerToken))).status, 404);
+  const created = await request(app).post('/api/annotations').set(auth(ownerToken)).send({
+    noteId: privateNote._id,
+    pageNumber: 1,
+    x: 0.2,
+    y: 0.3,
+    text: 'Visible active note annotation',
+  });
+  assert.equal(created.status, 201);
+  assert.equal((await request(app).put(`/api/annotations/${created.body._id}`).set(auth(ownerToken)).send({ text: 'Updated' })).status, 200);
+  assert.equal((await request(app).delete(`/api/annotations/${created.body._id}`).set(auth(ownerToken))).status, 200);
+  assert.equal((await request(app).post('/api/annotations').set(auth(ownerToken)).send({
+    noteId: trashedNote._id,
+    pageNumber: 1,
+    x: 0.2,
+    y: 0.3,
+    text: 'Should not attach to trash',
+  })).status, 404);
+});
+
+test('contribution, review, removal, restore, and space deletion preserve explicit grants', async () => {
+  const privateNote = await makeNote({ isPublic: false, listedOnExplore: false });
+  const contributed = await request(app)
+    .put(`/api/notes/${privateNote._id}/contribute`)
+    .set(auth(ownerToken))
+    .send({ communitySpaceId: space._id, communityTopic: 'General' });
+  assert.equal(contributed.status, 200);
+  assert.equal(contributed.body.isPublic, false);
+  assert.equal((await request(app).get(`/api/public/notes/${privateNote._id}`)).status, 404);
+
+  const approved = await request(app)
+    .put(`/api/admin/community-requests/${privateNote._id}`)
+    .set(auth(adminToken))
+    .send({ status: 'approved' });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.body.isPublic, false);
+  assert.equal((await request(app).get(`/api/public/notes/${privateNote._id}`)).status, 200);
+
+  const uncontributed = await request(app)
+    .put(`/api/notes/${privateNote._id}/uncontribute`)
+    .set(auth(ownerToken));
+  assert.equal(uncontributed.status, 200);
+  assert.equal(uncontributed.body.isPublic, false);
+  assert.equal((await request(app).get(`/api/public/notes/${privateNote._id}`)).status, 404);
+
+  const publicNote = await makeNote({ isPublic: true, listedOnExplore: false });
+  const pending = await request(app)
+    .put(`/api/notes/${publicNote._id}/contribute`)
+    .set(auth(ownerToken))
+    .send({ communitySpaceId: space._id, communityTopic: 'General' });
+  assert.equal(pending.status, 200);
+  assert.equal(pending.body.isPublic, true);
+  assert.equal(pending.body.listedOnExplore, false);
+  const rejected = await request(app)
+    .put(`/api/admin/community-requests/${publicNote._id}`)
+    .set(auth(adminToken))
+    .send({ status: 'rejected' });
+  assert.equal(rejected.status, 200);
+  assert.equal(rejected.body.isPublic, true);
+  assert.equal(rejected.body.listedOnExplore, false);
+  assert.equal((await request(app).get(`/api/public/notes/${publicNote._id}`)).status, 200);
+  const publicUncontributed = await request(app)
+    .put(`/api/notes/${publicNote._id}/uncontribute`)
+    .set(auth(ownerToken));
+  assert.equal(publicUncontributed.status, 200);
+  assert.equal(publicUncontributed.body.isPublic, true);
+  assert.equal((await request(app).get(`/api/public/notes/${publicNote._id}`)).status, 200);
+
+  const listedContribution = await makeNote({ isPublic: false, listedOnExplore: true });
+  const listedPending = await request(app)
+    .put(`/api/notes/${listedContribution._id}/contribute`)
+    .set(auth(ownerToken))
+    .send({ communitySpaceId: space._id, communityTopic: 'General' });
+  assert.equal(listedPending.status, 200);
+  assert.equal(listedPending.body.isPublic, false);
+  assert.equal(listedPending.body.listedOnExplore, true);
+  const listedRejected = await request(app)
+    .put(`/api/admin/community-requests/${listedContribution._id}`)
+    .set(auth(adminToken))
+    .send({ status: 'rejected' });
+  assert.equal(listedRejected.status, 200);
+  assert.equal(listedRejected.body.isPublic, false);
+  assert.equal(listedRejected.body.listedOnExplore, true);
+  assert.equal((await request(app).get(`/api/public/notes/${listedContribution._id}`)).status, 200);
+
+  const trashedPublic = await makeNote({ isPublic: true, deletedAt: new Date() });
+  assert.equal((await request(app).get(`/api/public/notes/${trashedPublic._id}`)).status, 404);
+  const restore = await request(app)
+    .put(`/api/notes/trash/restore/${trashedPublic._id}`)
+    .set(auth(ownerToken));
+  assert.equal(restore.status, 200);
+  assert.equal((await request(app).get(`/api/public/notes/${trashedPublic._id}`)).status, 200);
+
+  const retainedGrant = await makeNote({ communitySpaceId: space._id, status: 'approved', isPublic: true, listedOnExplore: true });
+  const deleteSpace = await request(app)
+    .delete(`/api/admin/community-spaces/${space._id}`)
+    .set(auth(adminToken));
+  assert.equal(deleteSpace.status, 200);
+  const afterDelete = await Note.findById(retainedGrant._id).lean();
+  assert.equal(afterDelete.isPublic, true);
+  assert.equal(afterDelete.listedOnExplore, true);
+  assert.equal(afterDelete.communitySpaceId, null);
+  assert.equal((await request(app).get(`/api/public/notes/${retainedGrant._id}`)).status, 200);
+});
+
+test('folder API creates arbitrary-depth trees and enforces sibling name uniqueness', async () => {
+  const root = await request(app).post('/api/folders').set(auth(ownerToken)).send({ name: 'Projects' });
+  assert.equal(root.status, 201);
+  const child = await request(app).post('/api/folders').set(auth(ownerToken)).send({ name: '2026', parentId: root.body._id });
+  assert.equal(child.status, 201);
+  const grandchild = await request(app).post('/api/folders').set(auth(ownerToken)).send({ name: 'Research', parentId: child.body._id });
+  assert.equal(grandchild.status, 201);
+  const fourthLevel = await request(app).post('/api/folders').set(auth(ownerToken)).send({ name: 'Sources', parentId: grandchild.body._id });
+  assert.equal(fourthLevel.status, 201);
+
+  const duplicateSibling = await request(app).post('/api/folders').set(auth(ownerToken)).send({ name: 'projects' });
+  assert.equal(duplicateSibling.status, 400);
+  const sameNameDifferentParent = await request(app).post('/api/folders').set(auth(ownerToken)).send({ name: 'Projects', parentId: child.body._id });
+  assert.equal(sameNameDifferentParent.status, 201);
+
+  const foreignParent = await makeFolder('Private parent', viewer._id);
+  const crossUserParent = await request(app).post('/api/folders').set(auth(ownerToken)).send({ name: 'Invalid child', parentId: foreignParent._id });
+  assert.equal(crossUserParent.status, 400);
+
+  const listed = await request(app).get('/api/folders').set(auth(ownerToken));
+  assert.equal(listed.status, 200);
+  const systemRoot = listed.body.find((folder) => folder.systemType === 'root');
+  const systemUncategorized = listed.body.find((folder) => folder.systemType === 'uncategorized');
+  assert.ok(systemRoot);
+  assert.ok(systemUncategorized);
+  assert.equal(String(root.body.parentId), String(systemRoot._id));
+  assert.equal(systemRoot.parentId, null);
+  assert.equal(systemUncategorized.parentId, null);
+  assert.equal(listed.body.length, 7);
+  assert.ok(listed.body.some((folder) => String(folder._id) === String(fourthLevel.body._id)));
+  assert.equal((await request(app).delete(`/api/folders/${systemRoot._id}`).set(auth(ownerToken))).status, 400);
+});
+
+test('folder moves retain descendants and reject cross-user parents and cycles', async () => {
+  const firstRoot = await makeFolder('First');
+  const secondRoot = await makeFolder('Second');
+  const child = await makeFolder('Child', owner._id, firstRoot._id);
+  const grandchild = await makeFolder('Grandchild', owner._id, child._id);
+  const foreignParent = await makeFolder('Foreign', viewer._id);
+
+  const moved = await request(app).put(`/api/folders/${child._id}`).set(auth(ownerToken)).send({ parentId: secondRoot._id });
+  assert.equal(moved.status, 200);
+  assert.equal(String(moved.body.parentId), String(secondRoot._id));
+  assert.equal(String((await Folder.findById(grandchild._id)).parentId), String(child._id));
+
+  const renameConflict = await makeFolder('Rename target', owner._id, secondRoot._id);
+  assert.equal(
+    (await request(app).put(`/api/folders/${child._id}`).set(auth(ownerToken)).send({ name: 'rename TARGET' })).status,
+    400,
+  );
+  assert.equal((await Folder.findById(child._id)).name, 'Child');
+
+  const moveConflict = await makeFolder('child', owner._id, firstRoot._id);
+  assert.equal(
+    (await request(app).put(`/api/folders/${child._id}`).set(auth(ownerToken)).send({ parentId: firstRoot._id })).status,
+    400,
+  );
+  assert.equal(String((await Folder.findById(moveConflict._id)).parentId), String(firstRoot._id));
+  assert.ok(await Folder.findById(renameConflict._id));
+
+  assert.equal((await request(app).put(`/api/folders/${child._id}`).set(auth(ownerToken)).send({ parentId: child._id })).status, 400);
+  assert.equal((await request(app).put(`/api/folders/${secondRoot._id}`).set(auth(ownerToken)).send({ parentId: grandchild._id })).status, 400);
+  assert.equal((await request(app).put(`/api/folders/${child._id}`).set(auth(ownerToken)).send({ parentId: foreignParent._id })).status, 400);
+
+  const movedToRoot = await request(app).put(`/api/folders/${child._id}`).set(auth(ownerToken)).send({ parentId: null });
+  assert.equal(movedToRoot.status, 200);
+  const systemRoot = await Folder.findOne({ userId: owner._id, systemType: 'root' });
+  const systemUncategorized = await Folder.findOne({ userId: owner._id, systemType: 'uncategorized' });
+  assert.equal(String(movedToRoot.body.parentId), String(systemRoot._id));
+  assert.equal((await request(app).put(`/api/folders/${child._id}`).set(auth(ownerToken)).send({ parentId: systemUncategorized._id })).status, 400);
+  assert.equal(String((await Folder.findById(grandchild._id)).parentId), String(child._id));
+});
+
+test('deleting a folder promotes children and uncategorizes only its direct notes', async () => {
+  const root = await makeFolder('Parent');
+  const child = await makeFolder('Child', owner._id, root._id);
+  const grandchild = await makeFolder('Grandchild', owner._id, child._id);
+  const parentNote = await makeNote({ title: 'Direct parent note', folderId: root._id });
+  const childNote = await makeNote({ title: 'Child note', folderId: child._id });
+
+  const deleted = await request(app).delete(`/api/folders/${root._id}`).set(auth(ownerToken));
+  assert.equal(deleted.status, 200);
+  assert.equal((await Folder.findById(root._id)), null);
+  const systemRoot = await Folder.findOne({ userId: owner._id, systemType: 'root' });
+  const systemUncategorized = await Folder.findOne({ userId: owner._id, systemType: 'uncategorized' });
+  assert.equal(String((await Folder.findById(child._id)).parentId), String(systemRoot._id));
+  assert.equal(String((await Folder.findById(grandchild._id)).parentId), String(child._id));
+  assert.equal(String((await Note.findById(parentNote._id)).folderId), String(systemUncategorized._id));
+  assert.equal(String((await Note.findById(childNote._id)).folderId), String(child._id));
+});
+
+test('folder deletion blocks promotion that would duplicate a sibling name', async () => {
+  const parent = await makeFolder('Parent');
+  const folderToDelete = await makeFolder('To delete', owner._id, parent._id);
+  const child = await makeFolder('Shared name', owner._id, folderToDelete._id);
+  const conflictingSibling = await makeFolder('shared NAME', owner._id, parent._id);
+
+  const response = await request(app).delete(`/api/folders/${folderToDelete._id}`).set(auth(ownerToken));
+  assert.equal(response.status, 409);
+  assert.ok(await Folder.findById(folderToDelete._id));
+  assert.equal(String((await Folder.findById(child._id)).parentId), String(folderToDelete._id));
+  assert.ok(await Folder.findById(conflictingSibling._id));
+});
+
+test('note upload, edit, and bulk move accept only folders owned by the caller', async () => {
+  const ownFolder = await makeFolder('Owned folder');
+  const foreignFolder = await makeFolder('Foreign folder', viewer._id);
+  const driveLink = 'https://drive.google.com/file/d/1234567890123456789012345/view';
+  const initialFolders = await request(app).get('/api/folders').set(auth(ownerToken));
+  const uncategorizedFolder = initialFolders.body.find((folder) => folder.systemType === 'uncategorized');
+  assert.ok(uncategorizedFolder);
+
+  const created = await request(app).post('/api/notes').set(auth(ownerToken)).send({
+    title: 'Drive linked note',
+    driveLink,
+    folderId: ownFolder._id,
+  });
+  assert.equal(created.status, 201);
+  assert.equal(String(created.body.folderId), String(ownFolder._id));
+
+  const unfiled = await request(app).post('/api/notes').set(auth(ownerToken)).send({ title: 'Unfiled note', driveLink });
+  assert.equal(unfiled.status, 201);
+  assert.equal(String(unfiled.body.folderId), String(uncategorizedFolder._id));
+
+  const crossUserCreate = await request(app).post('/api/notes').set(auth(ownerToken)).send({
+    title: 'Invalid folder note',
+    driveLink,
+    folderId: foreignFolder._id,
+  });
+  assert.equal(crossUserCreate.status, 400);
+
+  const crossUserEdit = await request(app).put(`/api/notes/${created.body._id}`).set(auth(ownerToken)).send({ folderId: foreignFolder._id });
+  assert.equal(crossUserEdit.status, 400);
+  const validEdit = await request(app).put(`/api/notes/${created.body._id}`).set(auth(ownerToken)).send({ folderId: null });
+  assert.equal(validEdit.status, 200);
+  assert.equal(String(validEdit.body.folderId), String(uncategorizedFolder._id));
+
+  const crossUserBulkMove = await request(app).put('/api/notes/bulk-move').set(auth(ownerToken)).send({
+    noteIds: [created.body._id],
+    folderId: foreignFolder._id,
+  });
+  assert.equal(crossUserBulkMove.status, 400);
+  const validBulkMove = await request(app).put('/api/notes/bulk-move').set(auth(ownerToken)).send({
+    noteIds: [created.body._id],
+    folderId: ownFolder._id,
+  });
+  assert.equal(validBulkMove.status, 200);
+  assert.equal(String((await Note.findById(created.body._id)).folderId), String(ownFolder._id));
+
+  const bulkVisibility = await request(app).put('/api/notes/bulk-visibility').set(auth(ownerToken)).send({
+    noteIds: [created.body._id],
+    isPublic: true,
+  });
+  assert.equal(bulkVisibility.status, 200);
+  assert.equal((await Note.findById(created.body._id)).isPublic, true);
+});
+
+test('upload rejections return JSON errors instead of an HTML stack trace', async () => {
+  const tooLarge = await request(app)
+    .post('/api/notes')
+    .set(auth(ownerToken))
+    .field('title', 'Too large')
+    .attach('file', Buffer.alloc(10 * 1024 * 1024 + 1), 'big.pdf');
+  assert.equal(tooLarge.status, 413);
+  assert.match(tooLarge.headers['content-type'], /application\/json/);
+  assert.match(tooLarge.body.message, /10 MB/);
+
+  const wrongType = await request(app)
+    .post('/api/notes')
+    .set(auth(ownerToken))
+    .field('title', 'Wrong type')
+    .attach('file', Buffer.from('x'), { filename: 'run.exe', contentType: 'application/octet-stream' });
+  assert.equal(wrongType.status, 400);
+  assert.match(wrongType.headers['content-type'], /application\/json/);
+  assert.match(wrongType.body.message, /Only PDF and image files/);
+});
+
+test('contributions must target an existing Community space', async () => {
+  const note = await makeNote();
+  for (const communitySpaceId of ['bogus', String(new mongoose.Types.ObjectId())]) {
+    const contributed = await request(app)
+      .put(`/api/notes/${note._id}/contribute`)
+      .set(auth(ownerToken))
+      .send({ communitySpaceId, communityTopic: 'General' });
+    assert.equal(contributed.status, 400);
+    assert.equal((await Note.findById(note._id).lean()).status, 'approved');
+  }
+
+  const created = await request(app)
+    .post('/api/notes')
+    .set(auth(ownerToken))
+    .send({ title: 'Drive', driveLink: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/view', communitySpaceId: String(new mongoose.Types.ObjectId()) });
+  assert.equal(created.status, 400);
+
+  const valid = await request(app)
+    .put(`/api/notes/${note._id}/contribute`)
+    .set(auth(ownerToken))
+    .send({ communitySpaceId: String(space._id), communityTopic: 'General' });
+  assert.equal(valid.status, 200);
+  assert.equal(valid.body.status, 'pending');
+});
+
+test('first Google sign-in on a password account removes the unverified password', async (t) => {
+  const email = 'squatted@example.test';
+  let payload = { sub: 'google-squatted', email, email_verified: true, name: 'Real Owner' };
+  t.mock.method(OAuth2Client.prototype, 'verifyIdToken', async () => ({ getPayload: () => payload }));
+
+  const signup = await request(app)
+    .post('/api/auth/signup')
+    .send({ name: 'Squatter', email, password: 'squatter-pass' });
+  assert.equal(signup.status, 201);
+
+  payload = { ...payload, email_verified: false };
+  const unverified = await request(app).post('/api/auth/google').send({ credential: 'token' });
+  assert.equal(unverified.status, 401);
+
+  payload = { ...payload, email_verified: true };
+  const google = await request(app).post('/api/auth/google').send({ credential: 'token' });
+  assert.equal(google.status, 200);
+  assert.equal(google.body.user.email, email);
+
+  const oldPassword = await request(app)
+    .post('/api/auth/signin')
+    .send({ email, password: 'squatter-pass' });
+  assert.equal(oldPassword.status, 401);
+});
+
+test('public profile omits folders that hold no public notes', async () => {
+  await request(app).get('/api/folders').set(auth(ownerToken));
+  const shared = await makeFolder('Shared parent');
+  const publicChild = await makeFolder('Public child', owner._id, shared._id);
+  const privateFolder = await makeFolder('Secret plans');
+  await makeNote({ isPublic: true, folderId: publicChild._id });
+  await makeNote({ isPublic: false, folderId: privateFolder._id });
+
+  const profile = await request(app).get(`/api/public/profile/${owner._id}`);
+  assert.equal(profile.status, 200);
+  const names = profile.body.folders.map((folder) => folder.name);
+  assert.ok(names.includes('Shared parent'));
+  assert.ok(names.includes('Public child'));
+  assert.ok(names.includes('Root'));
+  assert.ok(names.includes('Uncategorized'));
+  assert.ok(!names.includes('Secret plans'));
+});
+
+test('malformed ids in route params return 404 JSON', async () => {
+  for (const [url, headers] of [
+    ['/api/notes/notanid', auth(ownerToken)],
+    ['/api/public/profile/notanid', {}],
+    ['/api/public/notes/notanid', {}],
+    ['/api/annotations/notanid', auth(ownerToken)],
+    ['/api/admin/users/notanid', auth(adminToken)],
+  ]) {
+    const response = await request(app).get(url).set(headers);
+    assert.equal(response.status, 404, url);
+    assert.match(response.headers['content-type'], /application\/json/, url);
+  }
+});

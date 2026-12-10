@@ -18,12 +18,25 @@ const noteSchema = new mongoose.Schema(
     communityTopic: { type: String, default: null, trim: true },
     status: { type: String, enum: ['approved', 'pending', 'rejected'], default: 'approved' },
     deletedAt: { type: Date, default: null },
-    votes: [{
-      userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-      value: { type: Number, enum: [1, -1], required: true }
-    }]
+    // Kept temporarily for the idempotent legacy-vote migration and rollback.
+    votes: {
+      type: [{
+        userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+        value: { type: Number, enum: [1, -1], required: true },
+      }],
+      default: undefined,
+    },
   },
   { timestamps: true }
 );
+
+noteSchema.index({
+  communitySpaceId: 1,
+  communityTopic: 1,
+  status: 1,
+  deletedAt: 1,
+  createdAt: -1,
+  _id: -1,
+});
 
 export default mongoose.model('Note', noteSchema);

@@ -67,6 +67,19 @@ if (jwtSecretMissing) {
 }
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 
+// Errors thrown by middleware (Multer size/type limits, CORS, malformed JSON)
+// otherwise reach Express's default handler, which replies with an HTML stack
+// trace that the client cannot parse and that leaks server file paths.
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err?.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({ message: 'File must be 10 MB or smaller' });
+  }
+  const status = err?.name === 'MulterError' ? 400 : (err?.status || err?.statusCode || 500);
+  if (status >= 500) console.error('Unhandled error:', err);
+  res.status(status).json({ message: status < 500 ? err.message : 'Internal server error' });
+});
+
 // Cache the mongoose connection promise so serverless cold starts reuse it
 let mongoosePromise = null;
 

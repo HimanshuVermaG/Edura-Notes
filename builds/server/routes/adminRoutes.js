@@ -5,6 +5,7 @@ import User from '../models/User.js';
 import Note from '../models/Note.js';
 import Folder from '../models/Folder.js';
 import CommunitySpace from '../models/CommunitySpace.js';
+import CommunityVote from '../models/CommunityVote.js';
 import CommunityCategory from '../models/CommunityCategory.js';
 import Comment from '../models/Comment.js';
 import Annotation from '../models/Annotation.js';
@@ -15,6 +16,8 @@ import { getResourceType, destroyCloudinaryAsset } from '../lib/cloudinaryNotes.
 import { getUsedStorageBytes } from '../lib/storageHelper.js';
 import { fetchDriveStream, extractDriveFileId } from '../lib/driveHelper.js';
 import { sanitizeFilenameForHeader } from '../lib/http.js';
+import { activeNoteFilter, approvedCommunityNoteFilter } from '../lib/noteVisibility.js';
+import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
 
 const DEFAULT_STORAGE_LIMIT_BYTES = 50 * 1024 * 1024; // 50 MB
 
@@ -26,6 +29,8 @@ function getMimeType(note) {
 }
 
 const router = express.Router();
+router.param('id', rejectInvalidObjectId);
+router.param('userId', rejectInvalidObjectId);
 router.use(authMiddleware);
 router.use(adminMiddleware);
 
@@ -37,7 +42,21 @@ router.get('/stats', async (req, res) => {
 
     const [totalUsers, totalNotesResult, dailyUsers, dailyNotes] = await Promise.all([
       User.countDocuments(),
-      Note.aggregate([{ $group: { _id: null, count: { $sum: 1 }, usedBytes: { $sum: { $ifNull: ['$size', 0] } } } }]),
+      Note.aggregate([{
+        $group: {
+          _id: null,
+          count: { $sum: 1 },
+          usedBytes: {
+            $sum: {
+              $cond: [
+                { $in: [{ $ifNull: ['$driveLink', null] }, [null, '']] },
+                { $ifNull: ['$size', 0] },
+                0,
+              ],
+            },
+          },
+        },
+      }]),
       User.aggregate([
         { $match: { createdAt: { $gte: thirtyDaysAgo } } },
         { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, count: { $sum: 1 } } },
@@ -86,7 +105,21 @@ router.get('/users', async (req, res) => {
     const userIds = users.map((u) => u._id);
     const counts = await Note.aggregate([
       { $match: { userId: { $in: userIds } } },
-      { $group: { _id: '$userId', count: { $sum: 1 }, usedBytes: { $sum: { $ifNull: ['$size', 0] } } } },
+      {
+        $group: {
+          _id: '$userId',
+          count: { $sum: 1 },
+          usedBytes: {
+            $sum: {
+              $cond: [
+                { $in: [{ $ifNull: ['$driveLink', null] }, [null, '']] },
+                { $ifNull: ['$size', 0] },
+                0,
+              ],
+            },
+          },
+        },
+      },
     ]);
     const byUser = Object.fromEntries(counts.map((c) => [String(c._id), { count: c.count, usedBytes: c.usedBytes ?? 0 }]));
 
@@ -187,6 +220,7 @@ router.delete('/users/:userId', async (req, res) => {
     // community-space membership behind.
     await Comment.deleteMany({ $or: [{ userId }, { noteId: { $in: noteIds } }] });
     await Annotation.deleteMany({ $or: [{ userId }, { noteId: { $in: noteIds } }] });
+    await CommunityVote.deleteMany({ $or: [{ userId }, { noteId: { $in: noteIds } }] });
     await Note.updateMany({ 'votes.userId': userId }, { $pull: { votes: { userId } } });
     await CommunitySpace.updateMany(
       { members: userId },
@@ -319,6 +353,7 @@ router.delete('/notes', async (req, res) => {
       await Note.deleteOne({ _id: id });
       deleted.push(id);
     }
+    if (deleted.length) await CommunityVote.deleteMany({ noteId: { $in: deleted } });
     res.json({ message: 'Notes deleted', deleted, count: deleted.length });
   } catch (err) {
     res.status(500).json({ message: err.message || 'Failed to delete notes' });
@@ -376,13 +411,10 @@ router.delete('/community-spaces/:id', async (req, res) => {
     const affectedNoteIds = affectedNotes.map((n) => n._id);
 
     await CommunitySpace.findByIdAndDelete(req.params.id);
-    // Unlink notes from the deleted space. Also reset isPublic — /contribute
-    // force-sets it to true only for the note's life inside a community
-    // space, so without this the note stays fully public forever after its
-    // space is gone, even though the owner never made that choice themselves.
+    // Unlink notes from the deleted space while preserving owner/admin grants.
     await Note.updateMany(
       { communitySpaceId: req.params.id },
-      { $set: { status: 'approved', communitySpaceId: null, communityTopic: null, isPublic: false } }
+      { $set: { status: 'approved', communitySpaceId: null, communityTopic: null } }
     );
     // Their comment threads no longer have a reachable community context.
     if (affectedNoteIds.length) {
@@ -396,7 +428,7 @@ router.delete('/community-spaces/:id', async (req, res) => {
 
 router.get('/community-spaces/:id/notes', async (req, res) => {
   try {
-    const notes = await Note.find({ communitySpaceId: req.params.id, status: 'approved' })
+    const notes = await Note.find(approvedCommunityNoteFilter({ communitySpaceId: req.params.id }))
       .populate('userId', 'name email')
       .sort({ createdAt: -1 })
       .lean();
@@ -410,7 +442,7 @@ router.get('/community-spaces/:id/notes', async (req, res) => {
 
 router.get('/community-requests', async (req, res) => {
   try {
-    const pendingNotes = await Note.find({ status: 'pending' })
+    const pendingNotes = await Note.find(activeNoteFilter({ status: 'pending', communitySpaceId: { $ne: null } }))
       .populate('userId', 'name email')
       .populate('communitySpaceId', 'name code')
       .sort({ createdAt: -1 })
