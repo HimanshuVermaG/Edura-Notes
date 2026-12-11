@@ -5,6 +5,7 @@ import { formatBytes } from '../../utils/storage';
 import { Edit2, Trash2, CheckCircle, XCircle, FileText, X } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { useSeo } from '../../utils/seo';
+import { COMMUNITY_ICONS } from '../../components/community/CommunityIcon';
 
 export default function AdminDashboard() {
   useSeo({ title: 'Admin Dashboard', canonicalPath: '/admin/dashboard', noindex: true });
@@ -33,7 +34,7 @@ export default function AdminDashboard() {
   const [communityFiles, setCommunityFiles] = useState([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
 
-  const ICONS = ['Hash', 'Code', 'Palette', 'BookOpen', 'Gamepad2', 'Heart', 'Sparkles', 'Compass', 'Briefcase', 'Music', 'Tv', 'Camera', 'Coffee', 'Globe', 'Flame'];
+  const ICONS = Object.keys(COMMUNITY_ICONS);
   const COLORS = [
     { label: 'Indigo Purple', value: 'from-indigo-600 to-purple-600' },
     { label: 'Warm Amber', value: 'from-amber-500 to-orange-600' },

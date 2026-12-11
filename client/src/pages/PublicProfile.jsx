@@ -4,7 +4,7 @@ import { Award, ChevronRight, FileText, Folder, FolderOpen, Globe, Search, Star 
 import Layout from '../components/Layout';
 import WorkspaceSidebar from '../components/WorkspaceSidebar';
 import SortBySelect from '../components/SortBySelect';
-import ProfileStats from '../components/ProfileStats';
+import ProfileStats, { prefetchProfileStats } from '../components/ProfileStats';
 import { useAuth } from '../context/AuthContext';
 import useBookmarks from '../hooks/useBookmarks';
 import { api } from '../api/client';
@@ -46,6 +46,7 @@ function ProfileWorkspace({ userId }) {
     const controller = new AbortController();
     setLoading(true);
     setError('');
+    prefetchProfileStats(userId);
     api(`/public/profile/${encodeURIComponent(userId)}`, { signal: controller.signal })
       .then((result) => { if (!controller.signal.aborted) setData(result); })
       .catch((err) => { if (!controller.signal.aborted) setError(err.message || 'Unable to load this profile.'); })

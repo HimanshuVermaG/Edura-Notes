@@ -41,6 +41,8 @@ const corsOptions = {
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
+  // Browsers reuse a preflight answer this long (Chrome caps it at 2h) instead of re-asking before each signed-in request.
+  maxAge: 86400,
 };
 
 app.use(cors(corsOptions));

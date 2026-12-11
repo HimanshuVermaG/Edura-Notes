@@ -1,3 +1,4 @@
+import { lazy } from 'react';
 import { Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
 import ProtectedRoute from './components/ProtectedRoute';
 import AdminRoute from './components/AdminRoute';
@@ -10,10 +11,12 @@ import EditNote from './pages/EditNote';
 import FullScreenPdfView from './pages/FullScreenPdfView';
 import PublicProfile from './pages/PublicProfile';
 import PublicNoteView from './pages/PublicNoteView';
-import AdminDashboard from './pages/admin/AdminDashboard';
-import AdminUsers from './pages/admin/AdminUsers';
-import AdminUserDetail from './pages/admin/AdminUserDetail';
-import AdminNoteView from './pages/admin/AdminNoteView';
+// Admin pages load on demand (AdminRoute shows a spinner meanwhile), keeping
+// the chart library out of the script every visitor downloads.
+const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
+const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'));
+const AdminUserDetail = lazy(() => import('./pages/admin/AdminUserDetail'));
+const AdminNoteView = lazy(() => import('./pages/admin/AdminNoteView'));
 import SignIn from './pages/SignIn';
 import Home from './pages/Home';
 import NotFound from './pages/NotFound';

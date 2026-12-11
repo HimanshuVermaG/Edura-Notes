@@ -5,7 +5,17 @@
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteCond %{REQUEST_FILENAME} !-l
+  # A missing build file gets a real 404, not index.html (which breaks the page as JS)
+  RewriteCond %{REQUEST_URI} !^/assets/
   RewriteRule . /index.html [L]
+</IfModule>
+
+<IfModule mod_headers.c>
+  # Re-check the page on every visit so a new upload shows at once
+  # (the host otherwise lets browsers keep index.html for 30 days)
+  <FilesMatch "^(index\.html|sw\.js|sw-assets\.json)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
 </IfModule>
 
 <IfModule mod_mime.c>

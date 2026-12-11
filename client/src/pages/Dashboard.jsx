@@ -184,6 +184,10 @@ export default function Dashboard() {
       setLoading(true);
       setLoadError('');
       setShowingOffline(false);
+      // Start the notes list with the folders instead of after them; it is only used
+      // once the folders confirm the requested folder still exists.
+      const notesRequest = notesUrl ? api(notesUrl) : null;
+      notesRequest?.catch(() => {});
       try {
         const [folderList, storageResult] = await Promise.all([
           api('/folders'),
@@ -237,7 +241,7 @@ export default function Dashboard() {
           const requestedFolderExists = !currentFolderId
             || folderRecords.some((folder) => String(folder._id) === currentFolderId);
           if (requestedFolderExists) {
-            const notesResponse = await api(notesUrl);
+            const notesResponse = await notesRequest;
             if (!isCurrent()) return;
             nextNotes = Array.isArray(notesResponse) ? notesResponse : notesResponse?.notes ?? [];
             total = Array.isArray(notesResponse) ? notesResponse.length : notesResponse?.total ?? 0;

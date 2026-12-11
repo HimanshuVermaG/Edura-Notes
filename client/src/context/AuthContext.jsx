@@ -5,10 +5,22 @@ const AuthContext = createContext(null);
 const TOKEN_KEY = 'notes_token';
 const USER_KEY = 'notes_user';
 
+// The user saved at sign-in, so signed-in pages can open before /auth/me answers.
+function readStoredUser() {
+  if (!localStorage.getItem(TOKEN_KEY)) return null;
+  try {
+    return JSON.parse(localStorage.getItem(USER_KEY) || 'null');
+  } catch {
+    return null;
+  }
+}
+
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(readStoredUser);
   const [token, setTokenState] = useState(() => localStorage.getItem(TOKEN_KEY));
-  const [loading, setLoading] = useState(!!localStorage.getItem(TOKEN_KEY));
+  // Wait for /auth/me only when there is a token but no saved user to show meanwhile;
+  // a rejected token still signs out on its 401.
+  const [loading, setLoading] = useState(() => !!localStorage.getItem(TOKEN_KEY) && !readStoredUser());
 
   const setToken = useCallback((newToken, newUser) => {
     if (newToken) {

@@ -5,6 +5,17 @@ import { api } from '../api/client';
 const dayLabel = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const plural = (count, word) => `${count.toLocaleString()} ${word}${count === 1 ? '' : 's'}`;
 
+const statsPath = (userId) => `/public/profile/${encodeURIComponent(userId)}/stats`;
+
+// Stats requests started together with the profile (by PublicProfile), so they don't
+// wait for it; the next ProfileStats for that user takes its request once.
+const prefetched = new Map();
+export function prefetchProfileStats(userId) {
+  const request = api(statsPath(userId));
+  request.catch(() => {});
+  prefetched.set(userId, request);
+}
+
 // Contribution and view numbers on a public profile; loads separately so it never delays the files.
 export default function ProfileStats({ userId }) {
   const [stats, setStats] = useState(null);
@@ -14,7 +25,9 @@ export default function ProfileStats({ userId }) {
     const controller = new AbortController();
     setStats(null);
     setFailed(false);
-    api(`/public/profile/${encodeURIComponent(userId)}/stats`, { signal: controller.signal })
+    const request = prefetched.get(userId) || api(statsPath(userId), { signal: controller.signal });
+    prefetched.delete(userId);
+    request
       .then((result) => { if (!controller.signal.aborted) setStats(result); })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
