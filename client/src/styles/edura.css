@@ -2470,9 +2470,8 @@ body:has(.community-layout) {
   justify-content: center;
   width: 2.35rem;
   height: 2.35rem;
-  border: 1px solid var(--edura-border);
   border-radius: 0.65rem;
-  background: var(--edura-bg);
+  color: #fff; /* the tile is filled with the space's color (inline style) */
 }
 
 .community-category-label {
@@ -2594,9 +2593,8 @@ body:has(.community-layout) {
   justify-content: center;
   width: 3.25rem;
   height: 3.25rem;
-  border: 1px solid var(--edura-border);
   border-radius: 0.85rem;
-  background: var(--edura-card-bg);
+  color: #fff; /* the tile is filled with the space's color (inline style) */
 }
 
 .community-space-heading .drive-files-title {
@@ -3544,14 +3542,11 @@ body:has(.community-layout) {
 .public-profile-main .drive-file-row:hover { background: var(--edura-sidebar-active-bg); }
 .public-profile-main .drive-file-table th { background: var(--edura-bg); }
 [data-theme="dark"] .public-profile-header { background: linear-gradient(135deg, #172554, #1e3a8a); }
-.public-profile-stats { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1rem 1.5rem; align-items: end; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+.public-profile-stats { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem 1.5rem; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
 .public-profile-stats-skeleton { grid-column: 1 / -1; height: 5.5rem; border-radius: var(--edura-radius-sm); }
 .public-profile-stats-numbers { display: flex; flex-wrap: wrap; gap: .75rem 1.75rem; margin: 0; }
 .public-profile-stats-numbers dt { color: var(--edura-text-muted); font-size: .75rem; font-weight: 600; }
 .public-profile-stats-numbers dd { margin: 0; color: var(--edura-text); font-family: var(--edura-font-display); font-size: 1.5rem; font-weight: 700; line-height: 1.2; }
-.public-profile-chart { display: flex; align-items: flex-end; gap: 2px; height: 3.5rem; min-width: 0; }
-.public-profile-chart span { flex: 1; min-width: 2px; border-radius: 2px 2px 0 0; background: var(--edura-primary-text); }
-.public-profile-chart span.is-empty { background: var(--edura-border); }
 .public-profile-stats-spaces { grid-column: 1 / -1; margin: 0; color: var(--edura-text-muted); font-size: .85rem; }
 .public-profile-top { grid-column: 1 / -1; }
 .public-profile-top h3 { margin: 0 0 .35rem; color: var(--edura-text); font-size: .85rem; font-weight: 700; }
@@ -3559,7 +3554,6 @@ body:has(.community-layout) {
 .public-profile-top li { padding-left: .15rem; }
 .public-profile-top a { color: var(--edura-primary-text); overflow-wrap: anywhere; }
 .public-profile-top span { margin-left: .5rem; color: var(--edura-text-muted); white-space: nowrap; }
-@media (max-width: 640px) { .public-profile-stats { grid-template-columns: minmax(0, 1fr); } }
 .public-profile-breadcrumbs { margin-bottom: 1rem; flex-wrap: wrap; overflow-wrap: anywhere; }
 .public-profile-breadcrumbs button { text-align: left; white-space: normal; }
 .public-profile-breadcrumbs [aria-current="page"] { color: var(--edura-text); font-weight: 600; }

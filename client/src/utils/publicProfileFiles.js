@@ -1,15 +1,16 @@
 import { buildFolderTree, getFolderPath, normalizeFolderId } from './folderTree.js';
 import { sortNotes } from './sortNotes.js';
 
-export const PROFILE_UNCATEGORIZED = 'profile-uncategorized';
-
 // Work with a normalized display tree, so breadcrumbs and child selection use
 // the same repaired parent links for orphaned folders and historical cycles.
+// Root and Uncategorized are the profile's top level itself: their folders sit at
+// the top, and their notes (or notes in a folder that isn't listed) show there as files.
 export function buildPublicProfileFiles(records = [], notes = []) {
+  const systemIds = new Set(records.filter((folder) => folder.systemType).map((folder) => normalizeFolderId(folder._id)));
   const folders = [];
-  const pending = buildFolderTree(records.map((folder) => ({
+  const pending = buildFolderTree(records.filter((folder) => !folder.systemType).map((folder) => ({
     ...folder,
-    parentId: folder.systemType ? null : folder.parentId,
+    parentId: systemIds.has(normalizeFolderId(folder.parentId)) ? null : folder.parentId,
   }))).slice().reverse().map((node) => ({ node, parentId: null }));
   while (pending.length) {
     const { node, parentId } = pending.pop();
@@ -17,16 +18,10 @@ export function buildPublicProfileFiles(records = [], notes = []) {
     node.children.slice().reverse().forEach((child) => pending.push({ node: child, parentId: node.id }));
   }
   const byId = new Map(folders.map((folder) => [folder._id, folder]));
-  const uncategorizedId = folders.find((folder) => folder.systemType === 'uncategorized')?._id || PROFILE_UNCATEGORIZED;
   const displayNotes = notes.map((note) => ({
     ...note,
-    folderId: byId.has(normalizeFolderId(note.folderId)) ? normalizeFolderId(note.folderId) : uncategorizedId,
+    folderId: byId.has(normalizeFolderId(note.folderId)) ? normalizeFolderId(note.folderId) : null,
   }));
-  if (!byId.has(uncategorizedId) && displayNotes.some((note) => note.folderId === uncategorizedId)) {
-    const folder = { _id: uncategorizedId, name: 'Uncategorized', parentId: null, systemType: 'uncategorized' };
-    folders.push(folder);
-    byId.set(uncategorizedId, folder);
-  }
   const retained = new Set();
   const keepAncestors = (id) => {
     while (id && byId.has(id) && !retained.has(id)) {
@@ -35,11 +30,8 @@ export function buildPublicProfileFiles(records = [], notes = []) {
     }
   };
   displayNotes.forEach((note) => keepAncestors(note.folderId));
-  folders.filter((folder) => folder.systemType).forEach((folder) => keepAncestors(folder._id));
   const visibleFolders = folders.filter((folder) => retained.has(folder._id));
-  const order = { root: 0, uncategorized: 1 };
-  visibleFolders.sort((a, b) => (order[a.systemType] ?? 2) - (order[b.systemType] ?? 2)
-    || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  visibleFolders.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   return { folders: visibleFolders, notes: displayNotes };
 }
 

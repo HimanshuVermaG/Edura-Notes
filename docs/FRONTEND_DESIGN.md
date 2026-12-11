@@ -37,7 +37,7 @@ Compatibility redirects: `/home` → `/dashboard`, `/explore` → `/community`, 
 
 ### My Files
 
-Top-level My Files shows Root and Uncategorized as siblings. Folder navigation shows immediate children and notes, with ancestors in the breadcrumb. All Notes and global search allow cross-folder access. The shared DriveFileTable displays folders first, then notes with Name, Owner, Date and Size; unavailable size is a dash.
+Top-level My Files shows the contents of Root: its folders, then every note in Root or Uncategorized. The system folders are never listed or named; breadcrumbs start at My Files, and a link to either opens the top level. Folder navigation shows immediate children and notes, with ancestors in the breadcrumb. All Notes and global search allow cross-folder access. The shared DriveFileTable displays folders first, then notes with Name, Owner, Date and Size; unavailable size is a dash.
 
 - Recent lists all active notes by original upload time (`sort=uploaded`), paginated; editing does not make an old upload recent.
 - Bookmarks use browser-local, per-user IDs. The client loads accessible notes through batches of at most 100 IDs and preserves saved order; inaccessible results are omitted. Star controls synchronize through the shared hook.
@@ -54,7 +54,7 @@ In **Bookmarks**, each row has a cloud button to **save the note offline** on th
 
 Select mode adds checkboxes to the owner's notes and a sticky bar with Select all on this page, Move, Make public, Make private and Move to Trash (with Undo). Selection resets whenever the list changes. Ordinary folder rows have Rename, Move and Delete buttons.
 
-The current folder preselects an upload destination; the folder picker can override it. Without a destination, notes go to Uncategorized. New ordinary folders default under Root. Shared pickers support full paths and deep nesting, including Edit Note.
+The current folder preselects an upload destination; the folder picker can override it. Without a destination, notes go to Uncategorized. New ordinary folders default under Root. Pickers and file locations show both as "My Files" and paths without them ("GATE / OS"). Shared pickers support full paths and deep nesting, including Edit Note.
 
 Folder controls support create, rename, move and delete. Moves retain the folder's attached notes and descendants. The server validates ownership, cycles and case-insensitive sibling uniqueness. System folders are protected, and Uncategorized accepts notes but no subfolders. Deleting an ordinary folder moves direct notes to Uncategorized and promotes direct children; a sibling-name conflict blocks deletion. Single and bulk note deletion both move notes to Trash and offer Undo.
 
@@ -75,10 +75,10 @@ SecureNoteModal opens via the `note` parameter. The viewer no longer has a comme
 ### Profile and navigation
 
 - A compact rounded blue-gradient info panel contains avatar/initials, name, public-note count, bio, earned badges and social links. Text and badge contrast are adapted for the colored surface; dark mode uses a deeper blue gradient.
-- Below it, `ProfileStats` loads separately (a skeleton meanwhile, hidden on error): notes in Community, total views, views in the last 30 days, a 30-bar CSS chart with an `aria-label` summary and per-day tooltips, the spaces contributed to, and the 3 most viewed notes.
+- Below it, `ProfileStats` loads separately (a skeleton meanwhile, hidden on error): notes in Community, total views, the spaces contributed to, and the 3 most viewed notes.
 - Shared sidebar links lead to My Files and Community, followed by the owner's name and Public Files / All Notes. There are no storage, Trash or upload controls in this sidebar.
-- Breadcrumbs above the toolbar show Public Files → Root → Folder → Subfolder, with the current location emphasized. Header padding, toolbar-to-table spacing and mobile wrapping use the shared theme.
-- Public Files starts at the top level. Root and Uncategorized remain sibling system locations when present. Only folders containing returned notes or necessary ancestors are retained, plus system locations.
+- Breadcrumbs above the toolbar show Public Files → Folder → Subfolder, with the current location emphasized. Header padding, toolbar-to-table spacing and mobile wrapping use the shared theme.
+- Public Files starts at the top level, which shows Root's folders and the notes in Root, Uncategorized or an unlisted folder; system folders are not shown. Only folders containing returned notes or necessary ancestors are retained.
 
 ### Files and actions
 
@@ -125,4 +125,4 @@ Admin retains user/storage management, visibility controls, Community spaces/cat
 
 Run `npm test` and `npm run build` from `client/`. Utility tests cover deep folder trees, malformed links, public-note reachability, search/sorting, bookmarks, Community URL/pagination helpers and storage formatting. Recharts is retained for admin charts; the former incomplete-package error is not an expected build failure. Large bundle warnings may remain.
 
-Manually check desktop/mobile and light/dark themes; keyboard focus and table overflow; Root/Uncategorized, deep breadcrumbs and history; Recent order, bookmark synchronization and Trash actions; Community filters/topic pagination/deep links; and read-only Public Profile search/sorting, social links, invalid folders and request errors. Use disposable data for destructive scenarios. This checklist is not a record of tests executed during a documentation update.
+Manually check desktop/mobile and light/dark themes; keyboard focus and table overflow; the top level (no Root/Uncategorized rows), deep breadcrumbs and history; Recent order, bookmark synchronization and Trash actions; Community filters/topic pagination/deep links; and read-only Public Profile search/sorting, social links, invalid folders and request errors. Use disposable data for destructive scenarios. This checklist is not a record of tests executed during a documentation update.

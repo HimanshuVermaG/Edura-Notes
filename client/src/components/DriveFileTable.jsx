@@ -1,6 +1,6 @@
 import { CloudCheck, CloudDownload, FileText, Folder, FolderInput, Star, Trash2, RotateCcw, ExternalLink, Pencil } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { getFolderPath, normalizeFolderId } from '../utils/folderTree';
+import { folderLocationLabel, normalizeFolderId } from '../utils/folderTree';
 import { formatBytes } from '../utils/storage';
 import { contributionStatus } from '../utils/noteStatus';
 import { openIntentProps, shouldPrefetch } from '../utils/notePrefetch';
@@ -67,7 +67,7 @@ export default function DriveFileTable({
         </thead>
         <tbody>
           {folderRows.map((folder) => {
-            const folderPath = getFolderPath(folders, folder._id).map((item) => item.name).join(' / ');
+            const folderPath = folderLocationLabel(folders, folder._id);
             return (
               <tr key={`folder-${folder._id}`} className="drive-file-row drive-folder-row">
                 <td>
@@ -95,10 +95,7 @@ export default function DriveFileTable({
             );
           })}
           {notes.map((note) => {
-            const folderId = normalizeFolderId(note.folderId);
-            const location = folderId
-              ? getFolderPath(folders, folderId).map((folder) => folder.name).join(' / ')
-              : 'Uncategorized';
+            const location = folderLocationLabel(folders, normalizeFolderId(note.folderId));
             const ownerId = normalizeFolderId(note.userId);
             const isOwner = !ownerId || ownerId === String(currentUserId || '');
             const dateValue = dateMode === 'uploaded'

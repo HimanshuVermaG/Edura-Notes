@@ -10,7 +10,7 @@ export default function useFolderActions({ folders = [], currentFolderId = null,
   const rootFolderId = normalizeFolderId(folders.find((folder) => folder.systemType === 'root')?._id);
   const uncategorizedFolderId = normalizeFolderId(folders.find((folder) => folder.systemType === 'uncategorized')?._id);
   const normalizedCurrentId = normalizeFolderId(currentFolderId);
-  // New folders go inside the open folder; at the top level or in Uncategorized they go in Root.
+  // New folders go inside the open folder; at the top level (shown from Root) they go in Root.
   const newFolderParentId = normalizedCurrentId && normalizedCurrentId !== uncategorizedFolderId
     ? normalizedCurrentId
     : rootFolderId;
@@ -20,14 +20,12 @@ export default function useFolderActions({ folders = [], currentFolderId = null,
       await api('/folders', { method: 'POST', body: JSON.stringify({ name, parentId: newFolderParentId }) });
       addToast('Folder created', 'success');
       onChanged?.();
-      // Top-level view only lists Root and Uncategorized, so open Root to show the new folder.
-      if (newFolderParentId === rootFolderId && normalizedCurrentId !== rootFolderId) onNavigate?.(rootFolderId);
       return true;
     } catch (error) {
       addToast(error.message || 'Could not create folder', 'error');
       return false;
     }
-  }, [newFolderParentId, rootFolderId, normalizedCurrentId, onChanged, onNavigate, addToast]);
+  }, [newFolderParentId, onChanged, addToast]);
 
   const renameFolder = useCallback(async (folder) => {
     const name = window.prompt('Rename folder', folder.name);
@@ -55,7 +53,7 @@ export default function useFolderActions({ folders = [], currentFolderId = null,
 
   const deleteFolder = useCallback(async (folder) => {
     const confirmed = window.confirm(
-      `Delete “${folder.name}”? Its direct notes will move to Uncategorized, and its direct child folders will move to this folder’s parent. Their contents will stay attached.`,
+      `Delete “${folder.name}”? Its direct notes will move to My Files, and its direct child folders will move to this folder’s parent. Their contents will stay attached.`,
     );
     if (!confirmed) return;
     try {

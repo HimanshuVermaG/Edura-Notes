@@ -60,19 +60,21 @@ const NAME_COLLATION = { locale: 'en', strength: 2 };
 
 router.get('/', async (req, res) => {
   try {
-    const { uncategorizedFolder } = await ensureUserFolderStructure(req.user._id);
+    const { rootFolder, uncategorizedFolder } = await ensureUserFolderStructure(req.user._id);
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(NOTES_LIST_MAX_LIMIT, Math.max(1, parseInt(req.query.limit, 10) || 10));
 
     const filter = activeNoteFilter({ userId: req.user._id });
-    // Multi-folder filter: folderIds=null,id1,id2 (comma-separated; "null" = uncategorized)
+    // Multi-folder filter: folderIds=null,id1,id2 (comma-separated; "null"/"uncategorized"
+    // = Uncategorized, "root" = Root — My Files' top level is "root,uncategorized")
     const folderIdsRaw = req.query.folderIds;
     if (folderIdsRaw != null && String(folderIdsRaw).trim() !== '') {
       const mongoose = (await import('mongoose')).default;
       const parts = String(folderIdsRaw).split(',').map((s) => s.trim()).filter(Boolean);
-      const folderIds = parts.map((p) => (
-        p === 'null' || p === 'uncategorized' ? String(uncategorizedFolder._id) : p
-      ));
+      const folderIds = parts.map((p) => {
+        if (p === 'null' || p === 'uncategorized') return String(uncategorizedFolder._id);
+        return p === 'root' ? String(rootFolder._id) : p;
+      });
       const validIds = folderIds.filter((id) => id === null || mongoose.Types.ObjectId.isValid(id));
       if (validIds.length > 0) {
         filter.folderId = { $in: validIds };

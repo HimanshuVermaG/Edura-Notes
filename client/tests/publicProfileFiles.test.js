@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPublicProfileFiles, selectPublicProfileFiles, PROFILE_UNCATEGORIZED } from '../src/utils/publicProfileFiles.js';
+import { buildPublicProfileFiles, selectPublicProfileFiles } from '../src/utils/publicProfileFiles.js';
 
-test('deep public folders retain ancestors, hide unrelated folders, and keep system siblings', () => {
+test('deep public folders retain ancestors, hide unrelated folders, and show Root and Uncategorized as the top level', () => {
   const records = [
     { _id: 'root', name: 'Root', systemType: 'root' },
     { _id: 'uncat', name: 'Uncategorized', systemType: 'uncategorized' },
@@ -11,11 +11,17 @@ test('deep public folders retain ancestors, hide unrelated folders, and keep sys
     { _id: 'c', name: 'Deep', parentId: 'b' },
     { _id: 'hidden', name: 'Empty private folder', parentId: 'a' },
   ];
-  const model = buildPublicProfileFiles(records, [{ _id: 'n', title: 'Note', folderId: { _id: 'c' } }]);
-  assert.deepEqual(selectPublicProfileFiles(model).folders.map((f) => f._id), ['root', 'uncat']);
-  assert.equal(model.folders.some((f) => f._id === 'hidden'), false);
+  const model = buildPublicProfileFiles(records, [
+    { _id: 'n', title: 'Note', folderId: { _id: 'c' } },
+    { _id: 'inRoot', title: 'In Root', folderId: 'root' },
+    { _id: 'loose', title: 'Loose', folderId: 'uncat' },
+  ]);
+  const top = selectPublicProfileFiles(model);
+  assert.deepEqual(top.folders.map((f) => f._id), ['a']);
+  assert.deepEqual(top.notes.map((n) => n._id), ['inRoot', 'loose']);
+  assert.equal(model.folders.some((f) => f._id === 'hidden' || f.systemType), false);
   const nested = selectPublicProfileFiles(model, { folderId: 'c' });
-  assert.deepEqual(nested.path.map((f) => f.name), ['Root', 'Research', 'Research', 'Deep']);
+  assert.deepEqual(nested.path.map((f) => f.name), ['Research', 'Research', 'Deep']);
   assert.equal(nested.notes[0]._id, 'n');
   assert.deepEqual(selectPublicProfileFiles(model, { folderId: 'a' }).folders.map((f) => f._id), ['b']);
 });
@@ -37,7 +43,7 @@ test('every note stays reachable with orphaned parents, cycles, and missing fold
     if (folderId) assert.equal(files.path.at(-1)._id, folderId);
   }
   assert.deepEqual(reachable.sort(), notes.map((n) => n._id));
-  assert.equal(selectPublicProfileFiles(model, { folderId: PROFILE_UNCATEGORIZED }).notes.length, 2);
+  assert.equal(selectPublicProfileFiles(model).notes.length, 2);
   assert.equal(records[0].parentId, 'b');
 });
 

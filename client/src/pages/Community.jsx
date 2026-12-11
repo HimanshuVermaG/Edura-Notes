@@ -288,6 +288,7 @@ export default function Community() {
           ) : (
             <GateCommunityDetail
               space={selectedSubject}
+              spaces={spaces}
               onBack={handleBackToGrid}
               isJoined={joinedSpaces.includes(selectedSubject.id)}
               toggleJoinSpace={toggleJoinSpace}

@@ -1,5 +1,5 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
-import { buildFolderTree, getFolderPath, normalizeFolderId } from '../utils/folderTree';
+import { buildFolderTree, folderLocationLabel, normalizeFolderId } from '../utils/folderTree';
 
 const FolderIcon = () => (
   <span className="folder-icon" aria-hidden>
@@ -19,10 +19,9 @@ function FolderTreeSelect({
   labelId,
   disabled = false,
   excludeFolderIds = [],
-  emptyLabel = 'Uncategorized',
+  emptyLabel = 'My Files',
   emptyValue = '',
   uncategorizedFolderId = '',
-  hideRootFolder = false,
   inline = false,
 }) {
   const [open, setOpen] = useState(false);
@@ -55,7 +54,7 @@ function FolderTreeSelect({
     || (effectiveEmptyValue && effectiveValue === effectiveEmptyValue)
     ? emptyLabel
     : effectiveValue
-      ? (getFolderPath(folders, effectiveValue).map((folder) => folder.name).join(' / ') || 'Folder')
+      ? folderLocationLabel(folders, effectiveValue)
       : emptyLabel;
 
   useEffect(() => {
@@ -86,8 +85,9 @@ function FolderTreeSelect({
       const f = node.folder;
       const folderId = normalizeFolderId(f._id ?? f.id);
       if (excludedIds.has(folderId)) return [];
-      if (hideRootFolder && f.systemType === 'root') return renderTree(node.children || [], depth);
-      const folderPath = getFolderPath(folders, folderId).map((folder) => folder.name).join(' / ');
+      // Root is "My Files" (the first option), so its folders are listed at the top.
+      if (f.systemType === 'root') return renderTree(node.children || [], depth);
+      const folderPath = folderLocationLabel(folders, folderId);
       const displayName = (duplicateNames.get(String(f.name || '').trim().toLocaleLowerCase()) || 0) > 1
         ? folderPath
         : f.name;

@@ -1,20 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Check, FileText, PlusCircle, Search, Users } from 'lucide-react';
-import CommunityIcon from './CommunityIcon';
+import CommunityIcon, { spaceColor } from './CommunityIcon';
 import GateNoteList from './GateNoteList';
 import CommunityNoteSearch from './CommunityNoteSearch';
+import CommunityMoveModal from './CommunityMoveModal';
 import { COMMUNITY_SEARCH_MIN_LENGTH } from '../../utils/communityFeed';
-
-const COLOR_MAP = {
-  'from-indigo-600 to-purple-600': '#1e40af',
-  'from-amber-500 to-orange-600': '#b45309',
-  'from-violet-500 to-indigo-600': '#4338ca',
-  'from-emerald-500 to-teal-600': '#0f766e',
-  'from-slate-700 to-slate-900': '#334155',
-};
+import { api } from '../../api/client';
+import { useToast } from '../../context/ToastContext';
 
 export default function GateCommunityDetail({
   space,
+  spaces = [],
   onBack,
   isJoined,
   toggleJoinSpace,
@@ -36,6 +32,65 @@ export default function GateCommunityDetail({
   const [noteQuery, setNoteQuery] = useState('');
   const searching = noteQuery.trim().length >= COMMUNITY_SEARCH_MIN_LENGTH;
   const activeTopic = space.topics?.find((item) => item.title === topic);
+  const { addToast } = useToast();
+
+  // Admins can select notes on this page to move them or take them out of Community.
+  const isAdmin = currentUser?.role === 'admin';
+  const [selecting, setSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const selectMode = isAdmin && selecting && !searching;
+  const selectedList = [...selectedIds];
+  const pageIds = notes.map((note) => String(note._id || note.id));
+  const allOnPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
+  const notesLabel = (count) => `${count} ${count === 1 ? 'note' : 'notes'}`;
+
+  // A bulk action must only touch notes still on screen, so selection resets with the list.
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [notes]);
+
+  const toggleSelect = (id) => setSelectedIds((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+
+  const handleMove = async (communitySpaceId, communityTopic) => {
+    try {
+      const result = await api('/admin/community-notes/move', {
+        method: 'PUT',
+        body: JSON.stringify({ noteIds: selectedList, communitySpaceId, communityTopic }),
+      });
+      const spaceName = spaces.find((item) => item.id === communitySpaceId)?.name || 'the space';
+      addToast(`Moved ${notesLabel(result.count)} to ${spaceName} › ${communityTopic}`, 'success');
+      await onRefresh();
+      return true;
+    } catch (error) {
+      addToast(error.message || 'Could not move notes', 'error');
+      return false;
+    }
+  };
+
+  const handleRemove = async () => {
+    const one = selectedList.length === 1;
+    const kept = one
+      ? "It stays in its owner's files, and the owner can contribute it again."
+      : "They stay in their owners' files, and owners can contribute them again.";
+    if (!window.confirm(`Remove ${notesLabel(selectedList.length)} from Community? ${kept}`)) return;
+    setRemoving(true);
+    try {
+      const result = await api('/admin/community-notes/remove', { method: 'PUT', body: JSON.stringify({ noteIds: selectedList }) });
+      addToast(`Removed ${notesLabel(result.count)} from Community`, 'success');
+      await onRefresh();
+    } catch (error) {
+      addToast(error.message || 'Could not remove notes', 'error');
+    } finally {
+      setRemoving(false);
+    }
+  };
 
   // Picking a topic or another space leaves search mode.
   useEffect(() => {
@@ -59,7 +114,7 @@ export default function GateCommunityDetail({
 
         <div className="community-space-heading">
           <div className="community-space-heading-main">
-            <span className="community-space-heading-icon" style={{ color: COLOR_MAP[space.color] || 'var(--edura-primary)' }}>
+            <span className="community-space-heading-icon" style={{ background: spaceColor(space.color) }}>
               <CommunityIcon name={space.icon} size={27} aria-hidden="true" />
             </span>
             <div className="min-w-0">
@@ -102,6 +157,16 @@ export default function GateCommunityDetail({
             />
             {noteQuery && <button type="button" className="btn btn-outline-secondary" onClick={() => setNoteQuery('')}>Clear</button>}
           </div>
+          {isAdmin && !searching && notes.length > 0 && (
+            <button
+              type="button"
+              className={`btn btn-sm ${selectMode ? 'btn-edura' : 'btn-outline-secondary'}`}
+              aria-pressed={selectMode}
+              onClick={() => { setSelecting((value) => !value); setSelectedIds(new Set()); }}
+            >
+              {selectMode ? 'Done' : 'Select'}
+            </button>
+          )}
         </div>
       </header>
 
@@ -136,8 +201,41 @@ export default function GateCommunityDetail({
             onPageChange={onPageChange}
             loading={loading}
             error={error}
+            selectable={selectMode}
+            selectedIds={selectedIds}
+            onToggleSelect={toggleSelect}
           />
+          {selectMode && notes.length > 0 && (
+            <div className="bulk-bar" role="region" aria-label="Actions for selected notes">
+              <label className="bulk-bar-all">
+                <input
+                  type="checkbox"
+                  className="form-check-input"
+                  checked={allOnPageSelected}
+                  onChange={() => setSelectedIds(allOnPageSelected ? new Set() : new Set(pageIds))}
+                />
+                <span>{selectedIds.size ? `${selectedIds.size} selected` : 'Select all on this page'}</span>
+              </label>
+              <div className="bulk-bar-actions">
+                <button type="button" className="btn btn-sm btn-outline-primary" disabled={!selectedIds.size || removing} onClick={() => setMoveOpen(true)}>Move</button>
+                <button type="button" className="btn btn-sm btn-outline-danger" disabled={!selectedIds.size || removing} onClick={handleRemove}>
+                  {removing ? 'Removing…' : 'Remove from Community'}
+                </button>
+              </div>
+            </div>
+          )}
         </section>
+      )}
+      {isAdmin && (
+        <CommunityMoveModal
+          open={moveOpen}
+          count={selectedIds.size}
+          spaces={spaces}
+          currentSpaceId={space.id}
+          currentTopic={activeTopic?.title || topic}
+          onClose={() => setMoveOpen(false)}
+          onMove={handleMove}
+        />
       )}
     </div>
   );

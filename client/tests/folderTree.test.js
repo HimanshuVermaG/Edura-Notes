@@ -2,9 +2,25 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   buildFolderTree,
+  folderLocationLabel,
   getFolderIdAndDescendantIds,
   getFolderPath,
+  visibleFolderPath,
 } from '../src/utils/folderTree.js';
+
+test('visible paths leave out Root and Uncategorized and fall back to My Files', () => {
+  const folders = [
+    { _id: 'root', name: 'Root', parentId: null, systemType: 'root' },
+    { _id: 'uncat', name: 'Uncategorized', parentId: null, systemType: 'uncategorized' },
+    { _id: 'gate', name: 'GATE', parentId: 'root' },
+    { _id: 'os', name: 'OS', parentId: 'gate' },
+  ];
+  assert.deepEqual(visibleFolderPath(folders, 'os').map((folder) => folder.name), ['GATE', 'OS']);
+  assert.equal(folderLocationLabel(folders, 'os'), 'GATE / OS');
+  assert.equal(folderLocationLabel(folders, 'root'), 'My Files');
+  assert.equal(folderLocationLabel(folders, 'uncat'), 'My Files');
+  assert.equal(folderLocationLabel(folders, null), 'My Files');
+});
 
 // Every folder id in a built tree, depth-first.
 function treeIds(nodes) {

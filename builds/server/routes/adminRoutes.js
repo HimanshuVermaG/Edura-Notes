@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import fs from 'fs';
 import { Readable } from 'stream';
 import User from '../models/User.js';
@@ -411,6 +412,59 @@ router.get('/community-spaces/:id/notes', async (req, res) => {
     res.json(notes);
   } catch (err) {
     res.status(500).json({ message: 'Failed to fetch notes for community' });
+  }
+});
+
+// --- Community notes: bulk move and remove (admin moderation) ---
+
+// Invalid ids are dropped, so a bad id can't make Mongoose throw a CastError.
+function validNoteIds(value) {
+  return Array.isArray(value) ? value.filter((id) => mongoose.Types.ObjectId.isValid(id)) : [];
+}
+
+// Only notes that are in Community now; personal notes are never touched.
+function communityNotesFilter(noteIds) {
+  return activeNoteFilter({ _id: { $in: noteIds }, communitySpaceId: { $ne: null } });
+}
+
+// PUT /api/admin/community-notes/move - move notes to another space and/or topic; review status is kept.
+router.put('/community-notes/move', async (req, res) => {
+  try {
+    const noteIds = validNoteIds(req.body.noteIds);
+    if (noteIds.length === 0) return res.status(400).json({ message: 'No notes selected' });
+    const spaceId = String(req.body.communitySpaceId || '');
+    const topic = typeof req.body.communityTopic === 'string' ? req.body.communityTopic.trim() : '';
+    const space = mongoose.Types.ObjectId.isValid(spaceId)
+      ? await CommunitySpace.findById(spaceId).select('topics').lean()
+      : null;
+    if (!space) return res.status(400).json({ message: 'Community space not found' });
+    // "Other" is always offered: it holds notes whose topic isn't in the space's list.
+    if (!topic || ![...(space.topics || []), 'Other'].includes(topic)) {
+      return res.status(400).json({ message: 'Pick one of the space’s topics' });
+    }
+    const result = await Note.updateMany(
+      communityNotesFilter(noteIds),
+      { $set: { communitySpaceId: space._id, communityTopic: topic } }
+    );
+    res.json({ message: `${result.matchedCount} note(s) moved`, count: result.matchedCount });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to move notes' });
+  }
+});
+
+// PUT /api/admin/community-notes/remove - take notes out of Community; they stay in their owners' files.
+router.put('/community-notes/remove', async (req, res) => {
+  try {
+    const noteIds = validNoteIds(req.body.noteIds);
+    if (noteIds.length === 0) return res.status(400).json({ message: 'No notes selected' });
+    // Same result as the owner's "Remove from Community" (PUT /api/notes/:id/uncontribute).
+    const result = await Note.updateMany(
+      communityNotesFilter(noteIds),
+      { $set: { communitySpaceId: null, communityTopic: null, status: 'approved' } }
+    );
+    res.json({ message: `${result.matchedCount} note(s) removed from Community`, count: result.matchedCount });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to remove notes from Community' });
   }
 });
 

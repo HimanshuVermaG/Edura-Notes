@@ -12,13 +12,3 @@ export function viewerKey({ userId, ip, userAgent, day, secret }) {
   const hash = crypto.createHash('sha256').update(`${secret}|${day}|${ip || ''}|${userAgent || ''}`).digest('hex');
   return `a:${hash.slice(0, 32)}`;
 }
-
-// rows: [{ day, views }] -> exactly n days ending today, oldest first, missing days as 0.
-export function lastNDays(rows, n, today = new Date()) {
-  const byDay = new Map(rows.map((row) => [row.day, row.views]));
-  const end = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-  return Array.from({ length: n }, (_, index) => {
-    const day = dayKey(new Date(end - (n - 1 - index) * 86400000));
-    return { day, views: byDay.get(day) || 0 };
-  });
-}

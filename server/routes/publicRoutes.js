@@ -6,13 +6,12 @@ import Note from '../models/Note.js';
 import User from '../models/User.js';
 import Folder from '../models/Folder.js';
 import NoteView from '../models/NoteView.js';
-import DailyViews from '../models/DailyViews.js';
 import { optionalAuthMiddleware } from '../middleware/authMiddleware.js';
 import { getUploadPath } from '../middleware/uploadMiddleware.js';
 import { fetchDriveStream, extractDriveFileId, driveErrorResponse } from '../lib/driveHelper.js';
 import { setNoteFileHeaders } from '../lib/http.js';
 import { approvedCommunityNoteFilter, publicNoteFilter, toPublicNote } from '../lib/noteVisibility.js';
-import { CRAWLER_UA, dayKey, lastNDays, viewerKey } from '../lib/viewStats.js';
+import { CRAWLER_UA, dayKey, viewerKey } from '../lib/viewStats.js';
 import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
 
 
@@ -114,8 +113,7 @@ router.get('/profile/:userId/stats', async (req, res) => {
     const { userId } = req.params;
     if (!(await User.exists({ _id: userId }))) return res.status(404).json({ message: 'User not found' });
     const ownerId = new mongoose.Types.ObjectId(userId);
-    const since = lastNDays([], 30)[0].day;
-    const [publicNotes, communityRows, viewTotals, dailyRows, topNotes] = await Promise.all([
+    const [publicNotes, communityRows, viewTotals, topNotes] = await Promise.all([
       Note.countDocuments(publicNoteFilter({ userId: ownerId })),
       Note.aggregate([
         { $match: approvedCommunityNoteFilter({ userId: ownerId }) },
@@ -128,7 +126,6 @@ router.get('/profile/:userId/stats', async (req, res) => {
         { $match: publicNoteFilter({ userId: ownerId }) },
         { $group: { _id: null, views: { $sum: '$viewCount' } } },
       ]),
-      DailyViews.find({ ownerId, day: { $gte: since } }).select('day views -_id').lean(),
       Note.find(publicNoteFilter({ userId: ownerId, viewCount: { $gt: 0 } }))
         .select('title viewCount')
         .sort({ viewCount: -1, _id: -1 })
@@ -140,7 +137,6 @@ router.get('/profile/:userId/stats', async (req, res) => {
       communityNotes: communityRows.reduce((sum, row) => sum + row.count, 0),
       spaces: communityRows.map((row) => ({ _id: row._id, name: row.name, count: row.count })),
       totalViews: viewTotals[0]?.views || 0,
-      last30: lastNDays(dailyRows, 30),
       topNotes,
     });
   } catch (err) {
@@ -167,10 +163,7 @@ router.post('/notes/:id/view', optionalAuthMiddleware, async (req, res) => {
       if (err.code === 11000) return res.status(204).end(); // already counted today
       throw err;
     }
-    await Promise.all([
-      Note.updateOne({ _id: note._id }, { $inc: { viewCount: 1 } }, { timestamps: false }),
-      DailyViews.updateOne({ ownerId: note.userId, day }, { $inc: { views: 1 } }, { upsert: true }),
-    ]);
+    await Note.updateOne({ _id: note._id }, { $inc: { viewCount: 1 } }, { timestamps: false });
     res.status(204).end();
   } catch (err) {
     console.error('[publicRoutes] POST /notes/:id/view error:', err);

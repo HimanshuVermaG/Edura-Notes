@@ -16,10 +16,8 @@ import CommunitySpace from '../models/CommunitySpace.js';
 import Folder from '../models/Folder.js';
 import Note from '../models/Note.js';
 import NoteView from '../models/NoteView.js';
-import DailyViews from '../models/DailyViews.js';
 import User from '../models/User.js';
 import { getUploadPath } from '../middleware/uploadMiddleware.js';
-import { dayKey, lastNDays } from '../lib/viewStats.js';
 
 const TEST_SECRET = 'note-visibility-test-secret';
 const FILE_NAME = `visibility-fixture-${process.pid}.pdf`;
@@ -119,7 +117,6 @@ beforeEach(async () => {
     Folder.deleteMany({}),
     CommunitySpace.deleteMany({}),
     NoteView.deleteMany({}),
-    DailyViews.deleteMany({}),
   ]);
   space = await makeSpace();
 });
@@ -336,6 +333,19 @@ test('notes list includes the Community space name so My Files can show review s
   assert.equal(byTitle['Personal note'].communitySpaceId ?? null, null);
 });
 
+test('notes list folderIds=root,uncategorized returns the top-level notes only', async () => {
+  const folders = await request(app).get('/api/folders').set(auth(ownerToken));
+  const systemRoot = folders.body.find((folder) => folder.systemType === 'root');
+  const inFolder = await makeFolder('Projects', owner._id, systemRoot._id);
+  await makeNote({ title: 'In Root', folderId: systemRoot._id });
+  await makeNote({ title: 'No folder' });
+  await makeNote({ title: 'In Projects', folderId: inFolder._id });
+  const res = await request(app).get('/api/notes?limit=10&sort=name&folderIds=root,uncategorized').set(auth(ownerToken));
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.notes.map((note) => note.title), ['In Root', 'No folder']);
+  assert.equal(res.body.total, 2);
+});
+
 test('notes list sorts by name (case-insensitive) and by size, ignoring unknown sort values', async () => {
   await makeNote({ title: 'banana', size: 300 });
   await makeNote({ title: 'Apple', size: 100 });
@@ -370,11 +380,9 @@ test('note views count once per viewer per day, never for owners, crawlers or pr
   const after = await Note.findById(publicNote._id).lean();
   assert.equal(after.viewCount, 3);
   assert.equal(after.updatedAt.getTime(), before.updatedAt.getTime(), 'a view must not change the modified date');
-  const daily = await DailyViews.findOne({ ownerId: owner._id, day: dayKey() }).lean();
-  assert.equal(daily.views, 3);
 });
 
-test('profile stats report contributions, views and a zero-filled 30-day chart', async () => {
+test('profile stats report contributions and total views, with no daily counts', async () => {
   const community = { communitySpaceId: space._id, communityTopic: 'General' };
   await makeNote({ ...community, title: 'Approved A', status: 'approved', viewCount: 7 });
   await makeNote({ ...community, title: 'Approved B', status: 'approved', viewCount: 2 });
@@ -382,11 +390,6 @@ test('profile stats report contributions, views and a zero-filled 30-day chart',
   await makeNote({ title: 'Public', isPublic: true, viewCount: 4 });
   await makeNote({ title: 'Private', viewCount: 99 });
   await makeNote({ title: 'Trashed public', isPublic: true, viewCount: 30, deletedAt: new Date() });
-  await DailyViews.create([
-    { ownerId: owner._id, day: dayKey(), views: 5 },
-    { ownerId: owner._id, day: '2000-01-01', views: 40 },
-    { ownerId: viewer._id, day: dayKey(), views: 8 },
-  ]);
 
   const res = await request(app).get(`/api/public/profile/${owner._id}/stats`);
   assert.equal(res.status, 200);
@@ -394,16 +397,10 @@ test('profile stats report contributions, views and a zero-filled 30-day chart',
   assert.equal(res.body.communityNotes, 2);
   assert.deepEqual(res.body.spaces.map((item) => [item.name, item.count]), [[space.name, 2]]);
   assert.equal(res.body.totalViews, 13);
-  assert.equal(res.body.last30.length, 30);
-  assert.deepEqual(res.body.last30.at(-1), { day: dayKey(), views: 5 });
-  assert.equal(res.body.last30.reduce((sum, item) => sum + item.views, 0), 5);
+  assert.equal('last30' in res.body, false);
   assert.deepEqual(res.body.topNotes.map((note) => note.title), ['Approved A', 'Public', 'Approved B']);
 
   assert.equal((await request(app).get(`/api/public/profile/${new mongoose.Types.ObjectId()}/stats`)).status, 404);
-  assert.deepEqual(lastNDays([{ day: '2026-02-28', views: 2 }], 2, new Date('2026-03-01T23:59:00Z')), [
-    { day: '2026-02-28', views: 2 },
-    { day: '2026-03-01', views: 0 },
-  ]);
 });
 
 test('community search finds approved notes by title or description and nothing else', async () => {
@@ -1150,4 +1147,40 @@ test('malformed ids in route params return 404 JSON', async () => {
     assert.equal(response.status, 404, url);
     assert.match(response.headers['content-type'], /application\/json/, url);
   }
+});
+
+test('admins can move Community notes to another space or topic and remove them; nobody else can', async () => {
+  const target = await CommunitySpace.create({ name: 'Target', code: 'TGT', topics: ['2025', '2024'], adminId: admin._id });
+  const first = await makeNote({ title: 'First', communitySpaceId: space._id, communityTopic: 'General', status: 'approved' });
+  const second = await makeNote({ title: 'Second', communitySpaceId: space._id, communityTopic: 'General', status: 'approved' });
+  const personal = await makeNote({ title: 'Personal' });
+  const move = (token, body) => request(app).put('/api/admin/community-notes/move').set(auth(token)).send(body);
+  const feedTitles = async (spaceId, topic) => {
+    const res = await request(app).get(`/api/community-spaces/${spaceId}/notes?topic=${topic}&page=1&limit=10`).set(auth(viewerToken));
+    return res.body.notes.map((note) => note.title).sort();
+  };
+
+  assert.equal((await move(ownerToken, { noteIds: [first._id], communitySpaceId: target._id, communityTopic: '2025' })).status, 403);
+  assert.equal((await move(adminToken, { noteIds: [first._id], communitySpaceId: target._id, communityTopic: 'Nope' })).status, 400);
+  assert.equal((await move(adminToken, { noteIds: [first._id], communitySpaceId: 'not-an-id', communityTopic: '2025' })).status, 400);
+  assert.equal((await move(adminToken, { noteIds: [], communitySpaceId: target._id, communityTopic: '2025' })).status, 400);
+
+  const moved = await move(adminToken, { noteIds: [first._id, second._id, personal._id, 'bad-id'], communitySpaceId: target._id, communityTopic: '2025' });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.body.count, 2);
+  assert.deepEqual(await feedTitles(target._id, '2025'), ['First', 'Second']);
+  assert.deepEqual(await feedTitles(space._id, 'General'), []);
+  assert.equal((await Note.findById(personal._id).lean()).communitySpaceId, null);
+
+  const removeAsOwner = await request(app).put('/api/admin/community-notes/remove').set(auth(ownerToken)).send({ noteIds: [first._id] });
+  assert.equal(removeAsOwner.status, 403);
+  const removed = await request(app).put('/api/admin/community-notes/remove').set(auth(adminToken)).send({ noteIds: [first._id] });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.body.count, 1);
+  const removedNote = await Note.findById(first._id).lean();
+  assert.equal(removedNote.communitySpaceId, null);
+  assert.equal(removedNote.status, 'approved');
+  assert.equal(String(removedNote.userId), String(owner._id));
+  assert.equal(removedNote.deletedAt, null);
+  assert.deepEqual(await feedTitles(target._id, '2025'), ['Second']);
 });

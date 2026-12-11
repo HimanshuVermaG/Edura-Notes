@@ -94,6 +94,16 @@ export function getFolderPath(folders, folderId) {
   return path.reverse();
 }
 
+/** The folder path as the user sees it: Root and Uncategorized are "My Files" itself, so they are left out. */
+export function visibleFolderPath(folders, folderId) {
+  return getFolderPath(folders, folderId).filter((folder) => !folder.systemType);
+}
+
+/** Where a note or folder lives, e.g. "GATE / OS", or "My Files" at the top level. */
+export function folderLocationLabel(folders, folderId) {
+  return visibleFolderPath(folders, folderId).map((folder) => folder.name).join(' / ') || 'My Files';
+}
+
 /** Collect a folder id and every descendant id without recursion. */
 export function getFolderIdAndDescendantIds(tree, folderId) {
   const targetId = normalizeFolderId(folderId);

@@ -18,7 +18,7 @@ import { api, listOfflineNotes, removeNoteOffline, saveNoteOffline } from '../ap
 import { offlineFileUrl, staleOfflineIds } from '../utils/offlineNotes';
 import { formatBytes } from '../utils/storage';
 import useBookmarks from '../hooks/useBookmarks';
-import { getFolderPath, normalizeFolderId } from '../utils/folderTree';
+import { normalizeFolderId, visibleFolderPath } from '../utils/folderTree';
 import { useSeo } from '../utils/seo';
 
 const PAGE_SIZES = [10, 20, 50, 100];
@@ -102,7 +102,9 @@ export default function Dashboard() {
     else if (sort !== 'modified') params.set('sort', sort);
     if (search && !['bookmarks', 'trash'].includes(currentView)) params.set('search', search);
     else if (currentView === 'files' && currentFolderId) params.set('folderId', currentFolderId);
-    else if (!['all', 'recent'].includes(currentView) && !(currentView === 'files' && search)) return null;
+    // The top level of My Files is Root plus the notes without a folder (Uncategorized).
+    else if (currentView === 'files') params.set('folderIds', 'root,uncategorized');
+    else if (!['all', 'recent'].includes(currentView)) return null;
     if (currentView === 'bookmarks' || currentView === 'trash') return null;
     return `/notes?${params.toString()}`;
   }, [currentView, currentFolderId, searchQuery, page, pageSize, sort]);
@@ -284,8 +286,11 @@ export default function Dashboard() {
     return () => { cancelled = true; };
   }, [currentView, currentFolderId, notesUrl, bookmarkKey, bookmarkIds, searchQuery, page, pageSize, refreshVersion, refreshOffline]);
 
+  // A folder that no longer exists, or Root/Uncategorized (shown as the top level), opens My Files.
   useEffect(() => {
-    if (loading || !currentFolderId || folders.some((folder) => String(folder._id) === currentFolderId)) return;
+    if (loading || !currentFolderId) return;
+    const folder = folders.find((item) => String(item._id) === currentFolderId);
+    if (folder && !folder.systemType) return;
     navigateView('files');
   }, [folders, currentFolderId, loading, navigateView]);
 
@@ -294,24 +299,25 @@ export default function Dashboard() {
     setSearchQuery(searchInput.trim());
   };
 
-  const currentFolderPath = getFolderPath(folders, currentFolderId);
+  const currentFolderPath = visibleFolderPath(folders, currentFolderId);
+  const { rootFolderId } = folderActions;
   const matchingFolders = useMemo(() => {
     if (!['files', 'all'].includes(currentView)) return [];
     const search = searchQuery.trim().toLocaleLowerCase();
+    // Root and Uncategorized are the top level itself, never rows in it.
+    const userFolders = folders.filter((folder) => !folder.systemType);
     let visibleFolders;
     if (search) {
-      visibleFolders = folders.filter((folder) => folder.name?.toLocaleLowerCase().includes(search));
+      visibleFolders = userFolders.filter((folder) => folder.name?.toLocaleLowerCase().includes(search));
     } else if (currentView === 'files' && currentFolderId) {
-      visibleFolders = folders.filter((folder) => normalizeFolderId(folder.parentId) === currentFolderId);
+      visibleFolders = userFolders.filter((folder) => normalizeFolderId(folder.parentId) === currentFolderId);
     } else {
-      visibleFolders = folders.filter((folder) => !normalizeFolderId(folder.parentId));
+      visibleFolders = userFolders.filter((folder) => [null, rootFolderId].includes(normalizeFolderId(folder.parentId)));
     }
-    const systemOrder = { root: 0, uncategorized: 1 };
     return visibleFolders.sort((left, right) => (
-      (systemOrder[left.systemType] ?? 2) - (systemOrder[right.systemType] ?? 2)
-      || (left.name || '').localeCompare(right.name || '', undefined, { sensitivity: 'base' })
+      (left.name || '').localeCompare(right.name || '', undefined, { sensitivity: 'base' })
     ));
-  }, [folders, currentView, currentFolderId, searchQuery]);
+  }, [folders, currentView, currentFolderId, searchQuery, rootFolderId]);
 
   const title = searchQuery.trim()
     ? 'Search results'
@@ -465,7 +471,7 @@ export default function Dashboard() {
 
   // Drag a file onto My Files to upload it into the open folder.
   const canDropUpload = currentView === 'files' || currentView === 'all';
-  const dropFolderName = currentView === 'files' && currentFolderId ? currentFolderPath.at(-1)?.name || 'this folder' : 'Uncategorized';
+  const dropFolderName = currentView === 'files' && currentFolderId ? currentFolderPath.at(-1)?.name || 'this folder' : 'My Files';
   const isFileDrag = (event) => Array.from(event.dataTransfer?.types || []).includes('Files');
   const dropHandlers = canDropUpload ? {
     onDragOver: (event) => {
@@ -699,7 +705,7 @@ export default function Dashboard() {
               ) : currentFolderId ? (
                 <><p>This folder is empty.</p><span>Create a folder, upload a note, or drag a file here.</span><button type="button" className="btn btn-edura btn-sm mt-3" onClick={() => openUpload()}>Upload</button></>
               ) : (
-                <><p>Your Root and Uncategorized folders are ready.</p><span>Open either folder to browse its contents, or upload a note.</span><button type="button" className="btn btn-edura btn-sm mt-3" onClick={() => openUpload()}>Upload</button></>
+                <><p>No files yet.</p><span>Upload a note or create a folder to get started.</span><button type="button" className="btn btn-edura btn-sm mt-3" onClick={() => openUpload()}>Upload</button></>
               )}
             </div>
           )}

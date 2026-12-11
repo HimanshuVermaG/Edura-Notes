@@ -31,7 +31,7 @@ export function Privacy() {
         <li><strong>Your account:</strong> name and email. If you sign up with a password, we store only a hashed version of it. If you sign in with Google, we store your Google account ID, name, email and profile picture.</li>
         <li><strong>Your notes:</strong> files you upload (PDFs and images, kept with our file host Cloudinary), Google Drive links you add (the file itself stays in your Drive), and each note&apos;s title, description and folder.</li>
         <li><strong>Community activity:</strong> notes you contribute and spaces you join.</li>
-        <li><strong>Note views:</strong> when someone opens a public or Community note, we add one to its view count (at most once a day per person) and to the owner&apos;s daily total shown on their profile. For visitors who aren&apos;t signed in we keep a one-way hash of their IP address and browser for 2 days, only to avoid counting the same visit twice; it can&apos;t be turned back into the IP address. We don&apos;t record who viewed a note.</li>
+        <li><strong>Note views:</strong> when someone opens a public or Community note, we add one to its view count (at most once a day per person), which also adds to the owner&apos;s total views shown on their profile. For visitors who aren&apos;t signed in we keep a one-way hash of their IP address and browser for 2 days, only to avoid counting the same visit twice; it can&apos;t be turned back into the IP address. We don&apos;t record who viewed a note.</li>
         <li><strong>Usage analytics:</strong> the site loads Google Tag Manager, which can load Google analytics tools. These may set cookies and record pages visited, device and browser type.</li>
       </ul>
 
@@ -146,7 +146,7 @@ const FAQ = [
   },
   {
     q: 'What are the numbers on my profile?',
-    a: <>Your profile shows how many of your notes are in Community, how many times your public and Community notes were viewed, and a chart of the last 30 days. Each person counts once a day per note, and your own views don&apos;t count.</>,
+    a: <>Your profile shows how many of your notes are in Community, how many times your public and Community notes were viewed in total, and your most viewed notes. Each person counts once a day per note, and your own views don&apos;t count.</>,
   },
   {
     q: 'Can I read notes without internet?',

@@ -5,7 +5,7 @@ import { formatBytes } from '../../utils/storage';
 import { Edit2, Trash2, CheckCircle, XCircle, FileText, X } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { useSeo } from '../../utils/seo';
-import { COMMUNITY_ICONS } from '../../components/community/CommunityIcon';
+import CommunityIcon, { COMMUNITY_ICONS, spaceColor } from '../../components/community/CommunityIcon';
 
 export default function AdminDashboard() {
   useSeo({ title: 'Admin Dashboard', canonicalPath: '/admin/dashboard', noindex: true });
@@ -42,14 +42,6 @@ export default function AdminDashboard() {
     { label: 'Ocean Emerald', value: 'from-emerald-500 to-teal-600' },
     { label: 'Slate Cosmic', value: 'from-slate-700 to-slate-900' }
   ];
-
-  const ADMIN_COLOR_MAP = {
-    'from-indigo-600 to-purple-600': 'linear-gradient(135deg, #4f46e5, #9333ea)',
-    'from-amber-500 to-orange-600': 'linear-gradient(135deg, #f59e0b, #ea580c)',
-    'from-violet-500 to-indigo-600': 'linear-gradient(135deg, #8b5cf6, #4f46e5)',
-    'from-emerald-500 to-teal-600': 'linear-gradient(135deg, #10b981, #0d9488)',
-    'from-slate-700 to-slate-900': 'linear-gradient(135deg, #334155, #0f172a)',
-  };
 
   const fetchData = async () => {
     setLoading(true);
@@ -535,7 +527,8 @@ export default function AdminDashboard() {
                               <select value={spaceForm.color} onChange={e => setSpaceForm({...spaceForm, color: e.target.value})} className="form-select form-select-sm flex-grow-1" style={{ background: 'var(--edura-bg)', color: 'var(--edura-text)' }}>
                                 {COLORS.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
                               </select>
-                              <div className="rounded" style={{ width: '32px', height: '32px', flexShrink: 0, background: ADMIN_COLOR_MAP[spaceForm.color] || 'linear-gradient(135deg, #4f46e5, #9333ea)' }}></div>
+                              {/* Preview of the space's icon tile as Community shows it. */}
+                              <span className="community-space-icon" style={{ background: spaceColor(spaceForm.color) }}><CommunityIcon name={spaceForm.icon} size={18} aria-hidden="true" /></span>
                             </div>
                           </div>
 

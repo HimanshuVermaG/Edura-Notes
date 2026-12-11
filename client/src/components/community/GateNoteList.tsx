@@ -21,6 +21,9 @@ interface GateNoteListProps {
   showSpace?: boolean;
   emptyTitle?: string;
   emptyText?: string;
+  selectable?: boolean;
+  selectedIds?: Set<string>;
+  onToggleSelect?: (id: string) => void;
 }
 
 function formatDate(value: string | Date | undefined) {
@@ -45,6 +48,9 @@ export default function GateNoteList({
   showSpace = false,
   emptyTitle = 'No approved notes in this topic yet',
   emptyText = 'Check another topic or contribute a note to get the conversation started.',
+  selectable = false,
+  selectedIds,
+  onToggleSelect,
 }: GateNoteListProps) {
   const [removingIds, setRemovingIds] = useState<string[]>([]);
   const bookmarkSet = useMemo(() => new Set(bookmarks), [bookmarks]);
@@ -106,16 +112,27 @@ export default function GateNoteList({
                 return (
                   <tr key={noteId} className="drive-file-row community-note-row">
                     <td>
-                      <button type="button" className="drive-file-name-button community-note-name" title={title} onClick={() => handleSelectNote(note)} {...openIntent}>
-                        <FileText size={20} strokeWidth={1.8} aria-hidden="true" />
-                        <span className="drive-file-name-copy">
-                          <span className="drive-file-name">{title}</span>
-                          <small>{note.description || 'No description provided.'}</small>
-                          {showSpace && note.communitySpaceId?.name && (
-                            <small className="drive-file-location">{[note.communitySpaceId.name, note.communityTopic].filter(Boolean).join(' › ')}</small>
-                          )}
-                        </span>
-                      </button>
+                      <div className="drive-file-select-cell">
+                        {selectable && (
+                          <input
+                            type="checkbox"
+                            className="form-check-input drive-file-checkbox"
+                            checked={Boolean(selectedIds?.has(noteId))}
+                            onChange={() => onToggleSelect?.(noteId)}
+                            aria-label={`Select ${title}`}
+                          />
+                        )}
+                        <button type="button" className="drive-file-name-button community-note-name" title={title} onClick={() => handleSelectNote(note)} {...openIntent}>
+                          <FileText size={20} strokeWidth={1.8} aria-hidden="true" />
+                          <span className="drive-file-name-copy">
+                            <span className="drive-file-name">{title}</span>
+                            <small>{note.description || 'No description provided.'}</small>
+                            {showSpace && note.communitySpaceId?.name && (
+                              <small className="drive-file-location">{[note.communitySpaceId.name, note.communityTopic].filter(Boolean).join(' › ')}</small>
+                            )}
+                          </span>
+                        </button>
+                      </div>
                     </td>
                     <td>
                       {authorId ? (

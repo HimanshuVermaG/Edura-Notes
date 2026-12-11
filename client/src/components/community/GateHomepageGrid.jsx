@@ -1,15 +1,7 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, ChevronRight, FileText, Search, Users } from 'lucide-react';
-import CommunityIcon from './CommunityIcon';
-
-const COLOR_MAP = {
-  'from-indigo-600 to-purple-600': '#1e40af',
-  'from-amber-500 to-orange-600': '#b45309',
-  'from-violet-500 to-indigo-600': '#4338ca',
-  'from-emerald-500 to-teal-600': '#0f766e',
-  'from-slate-700 to-slate-900': '#334155',
-};
+import CommunityIcon, { spaceColor } from './CommunityIcon';
 
 function contributorImage(contributor) {
   return contributor.picture
@@ -123,12 +115,11 @@ export default function GateHomepageGrid({
                 {filteredSpaces.map((space) => {
                   const isJoined = joinedSpaces.includes(space.id);
                   const noteCount = notesCountBySpace[space.id] || 0;
-                  const iconColor = COLOR_MAP[space.color] || '#1e40af';
                   return (
                     <tr key={space.id} className="drive-file-row community-space-row">
                       <td>
                         <button type="button" className="drive-file-name-button community-space-name" onClick={() => onSelectSpace(space)}>
-                          <span className="community-space-icon" style={{ color: iconColor }}><CommunityIcon name={space.icon} size={20} aria-hidden="true" /></span>
+                          <span className="community-space-icon" style={{ background: spaceColor(space.color) }}><CommunityIcon name={space.icon} size={20} aria-hidden="true" /></span>
                           <span className="drive-file-name-copy">
                             <span className="drive-file-name">{space.name}</span>
                             <small>{space.description || 'No description available.'}</small>

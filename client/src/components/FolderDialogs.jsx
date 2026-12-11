@@ -74,8 +74,7 @@ export function FolderMoveModal({ folders = [], folder, onClose, onMove, rootFol
         excludeFolderIds={excludedIds}
         uncategorizedFolderId={uncategorizedFolderId}
         emptyValue={rootFolderId}
-        emptyLabel="Root directory"
-        hideRootFolder
+        emptyLabel="My Files"
         inline
       />
       <div className="d-flex justify-content-end gap-2 mt-4">
