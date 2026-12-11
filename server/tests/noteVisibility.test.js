@@ -15,9 +15,12 @@ import Comment from '../models/Comment.js';
 import CommunitySpace from '../models/CommunitySpace.js';
 import Folder from '../models/Folder.js';
 import Note from '../models/Note.js';
+import NoteView from '../models/NoteView.js';
+import DailyViews from '../models/DailyViews.js';
 import User from '../models/User.js';
 import { getUploadPath } from '../middleware/uploadMiddleware.js';
 import { removeCommunityVoteData } from '../lib/removeCommunityVotes.js';
+import { dayKey, lastNDays } from '../lib/viewStats.js';
 
 const TEST_SECRET = 'note-visibility-test-secret';
 const FILE_NAME = `visibility-fixture-${process.pid}.pdf`;
@@ -114,6 +117,8 @@ beforeEach(async () => {
     Note.deleteMany({}),
     Folder.deleteMany({}),
     CommunitySpace.deleteMany({}),
+    NoteView.deleteMany({}),
+    DailyViews.deleteMany({}),
   ]);
   space = await makeSpace();
 });
@@ -420,6 +425,62 @@ test('notes list sorts by name (case-insensitive) and by size, ignoring unknown 
   assert.deepEqual(await titles('name'), ['Apple', 'banana', 'cherry']);
   assert.deepEqual(await titles('size'), ['banana', 'cherry', 'Apple']);
   assert.equal((await titles('__proto__')).length, 3);
+});
+
+test('note views count once per viewer per day, never for owners, crawlers or private notes', async () => {
+  const publicNote = await makeNote({ title: 'Viewed note', isPublic: true });
+  const privateNote = await makeNote({ title: 'Private note' });
+  const before = await Note.findById(publicNote._id).lean();
+  const view = (noteId, headers = {}) => request(app).post(`/api/public/notes/${noteId}/view`).set(headers);
+  const browser = { 'User-Agent': 'Mozilla/5.0 test browser' };
+
+  assert.equal((await view(publicNote._id, browser)).status, 204);
+  assert.equal((await view(publicNote._id, browser)).status, 204); // same guest, same day
+  assert.equal((await view(publicNote._id, { ...browser, 'X-Forwarded-For': '203.0.113.9' })).status, 204); // another guest
+  await view(publicNote._id, { ...browser, ...auth(viewerToken) });
+  await view(publicNote._id, { ...browser, ...auth(viewerToken) });
+  await view(publicNote._id, { ...browser, ...auth(ownerToken) });
+  await view(publicNote._id, { 'User-Agent': 'Googlebot/2.1' });
+  assert.equal((await view(privateNote._id, browser)).status, 404);
+  assert.equal((await view(privateNote._id, { ...browser, ...auth(ownerToken) })).status, 404);
+
+  const after = await Note.findById(publicNote._id).lean();
+  assert.equal(after.viewCount, 3);
+  assert.equal(after.updatedAt.getTime(), before.updatedAt.getTime(), 'a view must not change the modified date');
+  const daily = await DailyViews.findOne({ ownerId: owner._id, day: dayKey() }).lean();
+  assert.equal(daily.views, 3);
+});
+
+test('profile stats report contributions, views and a zero-filled 30-day chart', async () => {
+  const community = { communitySpaceId: space._id, communityTopic: 'General' };
+  await makeNote({ ...community, title: 'Approved A', status: 'approved', viewCount: 7 });
+  await makeNote({ ...community, title: 'Approved B', status: 'approved', viewCount: 2 });
+  await makeNote({ ...community, title: 'Pending', status: 'pending', viewCount: 50 });
+  await makeNote({ title: 'Public', isPublic: true, viewCount: 4 });
+  await makeNote({ title: 'Private', viewCount: 99 });
+  await makeNote({ title: 'Trashed public', isPublic: true, viewCount: 30, deletedAt: new Date() });
+  await DailyViews.create([
+    { ownerId: owner._id, day: dayKey(), views: 5 },
+    { ownerId: owner._id, day: '2000-01-01', views: 40 },
+    { ownerId: viewer._id, day: dayKey(), views: 8 },
+  ]);
+
+  const res = await request(app).get(`/api/public/profile/${owner._id}/stats`);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.publicNotes, 3);
+  assert.equal(res.body.communityNotes, 2);
+  assert.deepEqual(res.body.spaces.map((item) => [item.name, item.count]), [[space.name, 2]]);
+  assert.equal(res.body.totalViews, 13);
+  assert.equal(res.body.last30.length, 30);
+  assert.deepEqual(res.body.last30.at(-1), { day: dayKey(), views: 5 });
+  assert.equal(res.body.last30.reduce((sum, item) => sum + item.views, 0), 5);
+  assert.deepEqual(res.body.topNotes.map((note) => note.title), ['Approved A', 'Public', 'Approved B']);
+
+  assert.equal((await request(app).get(`/api/public/profile/${new mongoose.Types.ObjectId()}/stats`)).status, 404);
+  assert.deepEqual(lastNDays([{ day: '2026-02-28', views: 2 }], 2, new Date('2026-03-01T23:59:00Z')), [
+    { day: '2026-02-28', views: 2 },
+    { day: '2026-03-01', views: 0 },
+  ]);
 });
 
 test('community search finds approved notes by title or description and nothing else', async () => {

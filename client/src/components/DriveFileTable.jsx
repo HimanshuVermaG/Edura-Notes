@@ -1,4 +1,4 @@
-import { FileText, Folder, FolderInput, Star, Trash2, RotateCcw, ExternalLink, Pencil } from 'lucide-react';
+import { CloudCheck, CloudDownload, FileText, Folder, FolderInput, Star, Trash2, RotateCcw, ExternalLink, Pencil } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { getFolderPath, normalizeFolderId } from '../utils/folderTree';
 import { formatBytes } from '../utils/storage';
@@ -34,6 +34,9 @@ export default function DriveFileTable({
   showLocations = false,
   bookmarkedIds = new Set(),
   onToggleBookmark,
+  offlineIds = new Set(),
+  offlineBusyIds = new Set(),
+  onToggleOffline,
   onOpenFolder,
   onSoftDelete,
   trashMode = false,
@@ -105,6 +108,7 @@ export default function DriveFileTable({
             const status = isOwner ? contributionStatus(note) : null;
             const title = note.title || note.originalName || 'Untitled note';
             const saved = bookmarkedIds.has(String(note._id));
+            const offline = offlineIds.has(String(note._id));
             return (
               <tr key={`note-${note._id}`} className={`drive-file-row ${trashMode ? 'drive-file-row-trashed' : ''}`}>
                 <td>
@@ -161,6 +165,19 @@ export default function DriveFileTable({
                             title={saved ? 'Remove bookmark' : 'Bookmark'}
                           >
                             <Star size={17} fill={saved ? 'currentColor' : 'none'} />
+                          </button>
+                        )}
+                        {onToggleOffline && (
+                          <button
+                            type="button"
+                            className={`drive-file-action ${offline ? 'saved-offline' : ''}`}
+                            onClick={() => onToggleOffline(note)}
+                            disabled={offlineBusyIds.has(String(note._id))}
+                            aria-label={`${offline ? 'Remove offline copy of' : 'Save offline'} ${title}`}
+                            aria-pressed={offline}
+                            title={offline ? 'Saved on this device. Press to remove.' : 'Save offline'}
+                          >
+                            {offline ? <CloudCheck size={17} /> : <CloudDownload size={17} />}
                           </button>
                         )}
                         {!isOwner && <Link to={target} className="drive-file-action" aria-label={`Open ${title}`} title="Open"><ExternalLink size={17} /></Link>}

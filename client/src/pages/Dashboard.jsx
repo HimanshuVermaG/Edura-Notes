@@ -11,8 +11,12 @@ import { FolderMoveModal, NewFolderModal, NotesMoveModal } from '../components/F
 import useFolderActions from '../hooks/useFolderActions';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { useUploads } from '../context/UploadsContext';
+import { readDroppedFiles } from '../utils/folderUpload';
 import { loadErrorMessage } from '../utils/loadError';
-import { api } from '../api/client';
+import { api, listOfflineNotes, removeNoteOffline, saveNoteOffline } from '../api/client';
+import { offlineFileUrl, staleOfflineIds } from '../utils/offlineNotes';
+import { formatBytes } from '../utils/storage';
 import useBookmarks from '../hooks/useBookmarks';
 import { getFolderPath, normalizeFolderId } from '../utils/folderTree';
 import { useSeo } from '../utils/seo';
@@ -61,16 +65,23 @@ export default function Dashboard() {
   const [loadError, setLoadError] = useState('');
   const [sort, setSort] = useState('modified');
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [uploadFile, setUploadFile] = useState(null);
+  const [uploadFiles, setUploadFiles] = useState([]);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [movingFolder, setMovingFolder] = useState(null);
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [moveNotesOpen, setMoveNotesOpen] = useState(false);
   const [dropActive, setDropActive] = useState(false);
+  const [offlineRecords, setOfflineRecords] = useState([]);
+  const [offlineBusyIds, setOfflineBusyIds] = useState(() => new Set());
+  const [showingOffline, setShowingOffline] = useState(false);
   const loadSequence = useRef(0);
   const { bookmarkIds, bookmarkedIds, toggleBookmark } = useBookmarks(user?._id);
   const bookmarkKey = currentView === 'bookmarks' ? bookmarkIds.join(',') : '';
+  const refreshOffline = useCallback(() => listOfflineNotes().then(setOfflineRecords), []);
+  useEffect(() => { refreshOffline(); }, [refreshOffline, user?._id]);
+  const offlineIds = useMemo(() => new Set(offlineRecords.map((record) => record.noteId)), [offlineRecords]);
+  const offlineBytes = offlineRecords.reduce((sum, record) => sum + (record.blob?.size || 0), 0);
 
   const navigateView = useCallback((view = 'files', folderId = null) => {
     const next = new URLSearchParams(searchParams);
@@ -98,10 +109,17 @@ export default function Dashboard() {
 
   const refreshData = useCallback(() => setRefreshVersion((value) => value + 1), []);
 
-  const openUpload = useCallback((file = null) => {
-    setUploadFile(file);
+  // files: [{ file, path }] from a drop, to prefill the dialog.
+  const openUpload = useCallback((files = []) => {
+    setUploadFiles(files);
     setUploadOpen(true);
   }, []);
+
+  // Show notes as each queued upload finishes (the queue lives in UploadsContext).
+  const { completedVersion } = useUploads();
+  useEffect(() => {
+    if (completedVersion) refreshData();
+  }, [completedVersion, refreshData]);
 
   // /dashboard?upload=1 (top-bar Upload button, old /manage links) opens the upload dialog.
   useEffect(() => {
@@ -165,6 +183,7 @@ export default function Dashboard() {
     async function loadData() {
       setLoading(true);
       setLoadError('');
+      setShowingOffline(false);
       try {
         const [folderList, storageResult] = await Promise.all([
           api('/folders'),
@@ -203,6 +222,11 @@ export default function Dashboard() {
           if (!isCurrent()) return;
           const byId = new Map(responses.flatMap((response) => Array.isArray(response) ? response : [])
             .map((note) => [String(note._id), note]));
+          // Drop offline copies of notes that were deleted, made private or unbookmarked.
+          listOfflineNotes().then((records) => {
+            const stale = staleOfflineIds(records.map((record) => record.noteId), byId.keys());
+            if (stale.length) Promise.all(stale.map(removeNoteOffline)).then(refreshOffline);
+          });
           const search = searchQuery.trim().toLocaleLowerCase();
           const ordered = bookmarkIds
             .map((id) => byId.get(String(id)))
@@ -225,6 +249,23 @@ export default function Dashboard() {
         setNotesTotal(total);
       } catch (error) {
         if (!isCurrent()) return;
+        // No connection in Bookmarks: list the notes saved on this device instead.
+        if (currentView === 'bookmarks' && !error.status) {
+          const records = await listOfflineNotes();
+          if (!isCurrent()) return;
+          if (records.length) {
+            const byId = new Map(records.map((record) => [record.noteId, record.note]));
+            const search = searchQuery.trim().toLocaleLowerCase();
+            const saved = bookmarkIds
+              .map((id) => byId.get(String(id)))
+              .filter((note) => note && noteMatchesSearch(note, search));
+            setFolders([]);
+            setNotes(saved.slice((page - 1) * pageSize, page * pageSize));
+            setNotesTotal(saved.length);
+            setShowingOffline(true);
+            return;
+          }
+        }
         setFolders([]);
         setNotes([]);
         setNotesTotal(0);
@@ -237,7 +278,7 @@ export default function Dashboard() {
 
     loadData();
     return () => { cancelled = true; };
-  }, [currentView, currentFolderId, notesUrl, bookmarkKey, bookmarkIds, searchQuery, page, pageSize, refreshVersion]);
+  }, [currentView, currentFolderId, notesUrl, bookmarkKey, bookmarkIds, searchQuery, page, pageSize, refreshVersion, refreshOffline]);
 
   useEffect(() => {
     if (loading || !currentFolderId || folders.some((folder) => String(folder._id) === currentFolderId)) return;
@@ -291,6 +332,30 @@ export default function Dashboard() {
           : null;
 
   // Trash is reversible, so delete straight away and offer Undo instead of a confirm.
+  const toggleOffline = async (note) => {
+    const id = String(note._id);
+    const title = note.title || 'note';
+    setOfflineBusyIds((current) => new Set(current).add(id));
+    try {
+      if (offlineIds.has(id)) {
+        await removeNoteOffline(id);
+        addToast(`Removed the offline copy of “${title}”`, 'success');
+      } else {
+        await saveNoteOffline(note, offlineFileUrl(note, user?._id));
+        addToast(`“${title}” is saved on this device`, 'success');
+      }
+      await refreshOffline();
+    } catch (error) {
+      addToast(error.name === 'QuotaExceededError' ? 'Not enough space on this device' : error.message || 'Could not save this note offline', 'error');
+    } finally {
+      setOfflineBusyIds((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+
   const handleSoftDelete = async (note) => {
     try {
       await api(`/notes/${note._id}`, { method: 'DELETE' });
@@ -411,13 +476,9 @@ export default function Dashboard() {
       if (!isFileDrag(event)) return;
       event.preventDefault();
       setDropActive(false);
-      const files = event.dataTransfer.files;
-      // shortcut: single file per upload, add multi-file upload if users ask.
-      if (files.length > 1) {
-        addToast('Drop one file at a time', 'error');
-        return;
-      }
-      if (files[0]) openUpload(files[0]);
+      readDroppedFiles(event.dataTransfer).then((files) => {
+        if (files.length) openUpload(files);
+      });
     },
   } : {};
 
@@ -531,6 +592,12 @@ export default function Dashboard() {
             </div>
 
             {currentView === 'trash' && <p className="drive-view-hint">Items in Trash are permanently deleted after 30 days.</p>}
+            {currentView === 'bookmarks' && (showingOffline || offlineRecords.length > 0) && (
+              <p className={`drive-view-hint ${showingOffline ? 'drive-view-hint-offline' : ''}`} role="status">
+                {showingOffline && <strong>Can&apos;t reach the server, so this list shows notes saved on this device. </strong>}
+                {offlineRecords.length} {offlineRecords.length === 1 ? 'note' : 'notes'} saved on this device · {formatBytes(offlineBytes)}
+              </p>
+            )}
           </div>
 
           {isRootView && !welcomeDone && !hasNotes && !loading && !loadError && (
@@ -566,6 +633,9 @@ export default function Dashboard() {
                 showLocations={showLocations}
                 bookmarkedIds={bookmarkedIds}
                 onToggleBookmark={currentView === 'trash' ? undefined : toggleBookmark}
+                offlineIds={offlineIds}
+                offlineBusyIds={offlineBusyIds}
+                onToggleOffline={currentView === 'bookmarks' ? toggleOffline : undefined}
                 onOpenFolder={openFolder}
                 onRenameFolder={folderActions.renameFolder}
                 onMoveFolder={setMovingFolder}
@@ -637,9 +707,11 @@ export default function Dashboard() {
         onClose={() => setUploadOpen(false)}
         folders={folders}
         initialFolderId={currentView === 'files' && currentFolderId ? currentFolderId : ''}
-        initialFile={uploadFile}
+        initialFiles={uploadFiles}
         atStorageLimit={usedBytes != null && limitBytes != null && usedBytes >= limitBytes}
+        storageLeftBytes={usedBytes != null && limitBytes != null ? Math.max(0, limitBytes - usedBytes) : null}
         onUploaded={() => { setPage(1); refreshData(); }}
+        onFoldersChanged={refreshData}
       />
       <NewFolderModal open={newFolderOpen} onClose={() => setNewFolderOpen(false)} onCreate={folderActions.createFolder} />
       <FolderMoveModal

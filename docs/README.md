@@ -43,13 +43,15 @@ A full-stack notes app where users sign in with Google (or email/password), orga
 
 - **Google or email sign-in** – JWT-based session; `ADMIN_EMAIL` auto-promotes a matching account to admin on any sign-in method.
 - **My Files (signed-in home)** – A Drive-style workspace with a persistent sidebar for My Files, Recent, Bookmarks, Trash, storage usage, and Upload. Browse Root and Uncategorized as sibling top-level folders, follow nested folder breadcrumbs, search globally, and view folders and notes in a table.
-- **Recent, Bookmarks, and Trash** – Recent sorts active notes by original upload time; Bookmarks combines personal and accessible Community notes using browser-local, per-user bookmark storage; Trash supports restore, permanent deletion, and emptying, with purge of entries older than 30 days when Trash is fetched.
-- **Upload and organize (in My Files)** – Upload PDF/images (max 10 MB) or attach a **Google Drive link** from the Upload dialog, or drag a file onto My Files; create/rename/move/delete folders; sort by last modified, upload date, name or size; select several notes to move, make public/private or move to Trash (with Undo).
+- **Recent, Bookmarks, and Trash** – Recent sorts active notes by original upload time; Bookmarks combines personal and accessible Community notes using browser-local, per-user bookmark storage, and each bookmarked note can be **saved offline** (cloud button) to read without a connection; Trash supports restore, permanent deletion, and emptying, with purge of entries older than 30 days when Trash is fetched.
+- **Upload and organize (in My Files)** – Upload PDF/images (max 10 MB each) or attach a **Google Drive link** from the Upload dialog. Choose several files or a whole folder (its sub-folders are recreated, reusing same-name folders), or drag files and folders onto My Files. Uploads run in the background, 2 at a time, in a floating panel with progress, Cancel and Retry that stays while you browse; create/rename/move/delete folders; sort by last modified, upload date, name or size; select several notes to move, make public/private or move to Trash (with Undo).
 - **Folders** – Nested parent/child folders with no fixed depth cap. Each user has a permanent top-level `Root` directory and a separate top-level `Uncategorized` folder. New folders default under `Root`; uploads without a selected destination go to `Uncategorized`. The main file area follows the open folder with breadcrumbs and immediate child folders; the sidebar provides workspace/view navigation.
 - **Secure note viewer** – PDF/images in-app; no copy, no print, no drag; lazy-loaded PDF pages; PDF.js worker served from app origin.
 - **Community** – Subject-based spaces (e.g. by topic/category) that users can join/leave; browse notes grouped by topic; **contribute** an existing personal note to a space (goes to `pending` review) or **remove** it back to personal-only; bookmark Community notes; Top Contributors strip. Discovery and topic feeds use tables with context-specific sidebar navigation. Viewer comments have been removed from the UI; the backend APIs remain.
 - **UGC NET Score Calculator** (`/score-calculator`) – Upload a saved NTA Response Sheet + Answer Key (`.html`/`.htm` or `.mht`/`.mhtml` — both "Webpage, HTML only" and "Webpage, Single File" browser save options work), get an instant score with configurable marking scheme, section-wise breakdown, and a searchable/filterable question-wise table with CSV export and print. Runs entirely client-side — nothing is uploaded to the server.
-- **Public profiles & files** – A read-only Drive-style workspace with blue profile-info background, shared sidebar, nested breadcrumbs, table, global search, sorting and bookmarks. The API returns existing users and filters their notes by public visibility; it does not enforce profile opt-in. Profiles show contributor badges (Contributor/Bronze/Silver/Gold by returned note count).
+- **Public profiles & files** – A read-only Drive-style workspace with blue profile-info background, shared sidebar, nested breadcrumbs, table, global search, sorting and bookmarks. The API returns existing users and filters their notes by public visibility; it does not enforce profile opt-in. Profiles show contributor badges (Contributor/Bronze/Silver/Gold by returned note count) and a stats strip: notes in Community, total views, views over the last 30 days (bar chart) and the 3 most viewed notes.
+- **Note views** – Opening a public or approved-Community note records one view per viewer per note per UTC day. Signed-in viewers count by account; guests by a day-salted SHA-256 of IP + user agent, kept 2 days (TTL) only for de-duplication. Owners and crawlers are not counted.
+- **Offline reading** – A service worker (`client/public/sw.js`, production builds only) caches the app shell and the build's JS/CSS, listed in `sw-assets.json` by a small Vite plugin. Saved notes live in IndexedDB (`edura-blob-cache`, store `offline`) and are used when the file request fails for lack of a connection. Signing out clears them.
 - **Admin panel** – Separate login at `/admin/login`; user management (search, storage limit, delete, "List profile on Explore"); note moderation ("List on Explore", bulk delete); **Community admin console** on the dashboard: create/edit/delete community spaces, manage community categories, review pending community-note contributions (approve/reject, single or bulk).
 - **Storage** – Per-user limit (default 50 MB); enforced on upload; admin can change limit per user. Usage counts app-stored file bytes, including Trash; Google Drive links are excluded. `GET /api/notes/storage` reports used/allowed bytes and app-stored files with unknown sizes. Legacy sizes can be recovered with `npm run backfill:storage -- --apply` after reviewing the default dry-run report.
 - **Profile editing** – Signed-in users can edit their name, bio, and social links (GitHub/LinkedIn/Twitter/website) from a profile modal in the navbar.
@@ -278,6 +280,8 @@ Folder assignment and movement validate owner access; self/descendant moves and 
 - **Explore notes/users:** `GET /api/public/explore/notes`, `GET /api/public/explore/users` — admin-curated only (`listedOnExplore` / `profileListedOnExplore`).
 - **Public profile:** `GET /api/public/profile/:userId` — returns an existing user, all their folder records, and only active publicly visible notes, plus computed contributor badges. It currently does not gate access on `profileListedOnExplore` or public-note count. The frontend hides unrelated folder rows; this is not API-level folder privacy.
 - **Public note:** `GET /api/public/notes/:id` and `.../file` — active notes are visible if `isPublic`, `listedOnExplore`, or approved-community. Trashed notes are hidden through normal read routes until restored.
+- **Record a view:** `POST /api/public/notes/:id/view` (optional auth) — 404 for notes that aren't publicly visible, otherwise 204. Counts at most once per viewer per note per day (`NoteView` unique index); skips the owner and crawler user agents. A new view increments `Note.viewCount` (without touching `updatedAt`) and the owner's `DailyViews` row.
+- **Profile stats:** `GET /api/public/profile/:userId/stats` — `{ publicNotes, communityNotes, spaces: [{ _id, name, count }], totalViews, last30: [{ day, views }] (30 entries, zero-filled), topNotes: [{ _id, title, viewCount }] }`.
 
 ### Admin
 
@@ -440,7 +444,7 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 
 ### Public (`/api/public`) — no auth
 
-`GET /explore/notes`, `GET /explore/users`, `GET /profile/:userId`, `GET /notes/:id`, `GET /notes/:id/file`.
+`GET /explore/notes`, `GET /explore/users`, `GET /profile/:userId`, `GET /profile/:userId/stats`, `GET /notes/:id`, `GET /notes/:id/file`, `POST /notes/:id/view` (optional auth).
 
 ### Community (`/api/community-spaces`)
 
@@ -506,6 +510,15 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 | communitySpaceId, communityTopic | set when contributed to Community |
 | status | `'approved'` \| `'pending'` \| `'rejected'` |
 | deletedAt | trash timestamp, null when active |
+| viewCount | views counted by `POST /api/public/notes/:id/view` |
+
+### NoteView
+
+`noteId`, `viewerKey` (`u:<userId>` or `a:<hash>`), `day` (UTC `YYYY-MM-DD`), `createdAt` — unique on `(noteId, viewerKey, day)`; TTL index removes rows after 2 days.
+
+### DailyViews
+
+`ownerId`, `day`, `views` — unique on `(ownerId, day)`; feeds the profile's 30-day chart.
 
 ### CommunitySpace
 

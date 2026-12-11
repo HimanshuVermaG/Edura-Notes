@@ -4,6 +4,7 @@ import { Award, ChevronRight, FileText, Folder, FolderOpen, Globe, Search, Star 
 import Layout from '../components/Layout';
 import WorkspaceSidebar from '../components/WorkspaceSidebar';
 import SortBySelect from '../components/SortBySelect';
+import ProfileStats from '../components/ProfileStats';
 import { useAuth } from '../context/AuthContext';
 import useBookmarks from '../hooks/useBookmarks';
 import { api } from '../api/client';
@@ -97,6 +98,7 @@ function ProfileWorkspace({ userId }) {
                 {!!socialLinks.length && <nav className="public-profile-social" aria-label="Profile social links">{socialLinks.map(([label, url]) => <a key={label} href={url} target="_blank" rel="noopener noreferrer"><Globe size={14} aria-hidden="true" />{label === 'twitter' ? 'X / Twitter' : label === 'linkedin' ? 'LinkedIn' : label === 'github' ? 'GitHub' : label === 'website' ? 'Website' : label}</a>)}</nav>}
               </div>
             </header>
+            <ProfileStats userId={userId} />
             <nav className="drive-breadcrumbs public-profile-breadcrumbs" aria-label="Folder breadcrumb">
               <button type="button" className="drive-breadcrumb-link" onClick={() => navigate()} aria-current={!all && !folderId ? 'page' : undefined}>Public Files</button>
               {all ? <><ChevronRight size={17} aria-hidden="true" /><span aria-current="page">All Notes</span></> : files.path.map((folder, index) => <span className="drive-breadcrumb-part" key={folder._id}><ChevronRight size={17} aria-hidden="true" /><button type="button" className="drive-breadcrumb-link" aria-current={index === files.path.length - 1 ? 'page' : undefined} onClick={() => navigate(folder._id)}>{folder.name}</button></span>)}

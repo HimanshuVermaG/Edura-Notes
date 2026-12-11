@@ -18,6 +18,7 @@ const noteSchema = new mongoose.Schema(
     communityTopic: { type: String, default: null, trim: true },
     status: { type: String, enum: ['approved', 'pending', 'rejected'], default: 'approved' },
     deletedAt: { type: Date, default: null },
+    viewCount: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

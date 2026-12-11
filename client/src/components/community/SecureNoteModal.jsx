@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import SecureNoteViewerLazy from '../SecureNoteViewerLazy';
+import useRecordView from '../../hooks/useRecordView';
 
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 3;
@@ -10,6 +11,7 @@ export default function SecureNoteModal({ isOpen, onClose, note }) {
   const [zoom, setZoom] = useState(1);
   const [invertColors, setInvertColors] = useState(false);
   const noteId = note?._id || note?.id;
+  useRecordView(isOpen ? noteId : null);
 
   const zoomIn = useCallback(() => setZoom((value) => Math.min(value + ZOOM_STEP, ZOOM_MAX)), []);
   const zoomOut = useCallback(() => setZoom((value) => Math.max(value - ZOOM_STEP, ZOOM_MIN)), []);

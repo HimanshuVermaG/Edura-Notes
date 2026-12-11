@@ -1,7 +1,8 @@
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useState, useEffect, useCallback } from 'react';
 import { Info, Moon, Share2, Sun } from 'lucide-react';
-import { api } from '../api/client';
+import { api, getOfflineNote } from '../api/client';
+import useRecordView from '../hooks/useRecordView';
 import SecureNoteViewerLazy from '../components/SecureNoteViewerLazy';
 import { useSeo } from '../utils/seo';
 import { loadErrorMessage } from '../utils/loadError';
@@ -16,6 +17,7 @@ export default function PublicNoteView() {
   const { id } = useParams();
   const navigate = useNavigate();
   const [note, setNote] = useState(null);
+  useRecordView(id, Boolean(note));
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [zoom, setZoom] = useState(1);
@@ -53,7 +55,12 @@ export default function PublicNoteView() {
     setError('');
     api(`/public/notes/${id}`)
       .then(setNote)
-      .catch((err) => setError(loadErrorMessage(err, 'Note not found or private')))
+      .catch(async (err) => {
+        // No connection: open the copy saved with "Save offline", if any.
+        const saved = !err.status && await getOfflineNote(id);
+        if (saved) setNote(saved.note);
+        else setError(loadErrorMessage(err, 'Note not found or private'));
+      })
       .finally(() => setLoading(false));
   }, [id]);
 

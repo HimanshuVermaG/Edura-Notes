@@ -46,7 +46,11 @@ Top-level My Files shows Root and Uncategorized as siblings. Folder navigation s
 
 ### Upload, folders and bulk actions
 
-The old Manage page was merged into My Files. The toolbar has **Upload** (dialog with file or Drive-link mode, title prefilled from the file name, folder, visibility, description), **New folder**, a **Sort** select (Last modified, Date uploaded, Name, Size; sent to the API as `sort=`) and **Select**. Dragging one file onto My Files opens the upload dialog for the open folder. `/dashboard?upload=1` opens the dialog (used by the header Upload button).
+The old Manage page was merged into My Files. The toolbar has **Upload** (dialog with file or Drive-link mode, title prefilled from the file name, folder, visibility, description), **New folder**, a **Sort** select (Last modified, Date uploaded, Name, Size; sent to the API as `sort=`) and **Select**. Dragging files or folders onto My Files opens the upload dialog for the open folder with all of them listed. `/dashboard?upload=1` opens the dialog (used by the header Upload button).
+
+The dialog takes one file (title and description fields, as before), several files, or a folder via **Upload a folder instead** (`webkitdirectory`). With several files it lists each with its size and a remove button; rejected files are struck through with the reason and skipped; titles come from file names; folder and visibility apply to all. A warning disables Submit when the files need more than the storage left. Folder uploads first create the sub-folder tree under the chosen folder (under Root when the target is Uncategorized), reusing same-name folders. Submitting hands the files to the upload queue (`UploadsContext`, 2 at a time) and closes the dialog. The floating **uploads panel** (bottom-right, above the tab bar on phones) shows each file's progress, Cancel, Retry, failures with the server's message, and an Open folder link once done; it stays across pages and warns before leaving while uploads run. My Files refreshes as each upload completes.
+
+In **Bookmarks**, each row has a cloud button to **save the note offline** on this device, and a line shows how many notes are saved and their size. Offline copies of notes that were unbookmarked, deleted or made private are removed the next time Bookmarks loads. When the server can't be reached, Bookmarks lists the saved notes instead, and the viewers open them. A yellow bar under the header says when the device is offline.
 
 Select mode adds checkboxes to the owner's notes and a sticky bar with Select all on this page, Move, Make public, Make private and Move to Trash (with Undo). Selection resets whenever the list changes. Ordinary folder rows have Rename, Move and Delete buttons.
 
@@ -71,6 +75,7 @@ SecureNoteModal opens via the `note` parameter. The viewer no longer has a comme
 ### Profile and navigation
 
 - A compact rounded blue-gradient info panel contains avatar/initials, name, public-note count, bio, earned badges and social links. Text and badge contrast are adapted for the colored surface; dark mode uses a deeper blue gradient.
+- Below it, `ProfileStats` loads separately (a skeleton meanwhile, hidden on error): notes in Community, total views, views in the last 30 days, a 30-bar CSS chart with an `aria-label` summary and per-day tooltips, the spaces contributed to, and the 3 most viewed notes.
 - Shared sidebar links lead to My Files and Community, followed by the owner's name and Public Files / All Notes. There are no storage, Trash or upload controls in this sidebar.
 - Breadcrumbs above the toolbar show Public Files → Root → Folder → Subfolder, with the current location emphasized. Header padding, toolbar-to-table spacing and mobile wrapping use the shared theme.
 - Public Files starts at the top level. Root and Uncategorized remain sibling system locations when present. Only folders containing returned notes or necessary ancestors are retained, plus system locations.
@@ -94,7 +99,10 @@ Global search matches titles, descriptions and original filenames across folders
 | Layout / EditProfileModal | Navbar, footer, theme toggle and account profile editing |
 | AccountMenu / MobileTabBar | Header account dropdown (also the phone tab bar's Account sheet) and the phone bottom tab bar |
 | AppModal | Shared dialog: Escape/backdrop close, focus on open and back to the opener on close |
-| UploadNoteModal / uploadFile utilities | Upload dialog (file or Drive link) and file type/size checks |
+| UploadNoteModal / uploadFile utilities | Upload dialog (files, folder or Drive link) and file type/size checks |
+| UploadsContext / UploadsPanel / uploadQueue / folderUpload | Background upload queue (2 parallel, XHR progress via `apiUpload`), floating progress panel, folder-tree planning and dropped-folder reading |
+| ProfileStats / useRecordView | Profile stats strip; records one view when a public note opens |
+| offlineNotes / useOnlineStatus | Offline file URL and stale-copy helpers; online/offline state for the offline bar |
 | FolderDialogs / useFolderActions | New folder, move folder and move notes dialogs; folder create/rename/move/delete calls |
 | TableSkeleton | Loading placeholder rows for file and Community tables |
 | CommunityNoteSearch | Debounced Community note search results, reusing GateNoteList |
@@ -106,7 +114,7 @@ Global search matches titles, descriptions and original filenames across folders
 | SortBySelect / sortNotes | Name, Size and Time choices |
 | SecureNoteViewer / SecureNoteViewerLazy | Image/PDF display, lazy pages and blob loading |
 | AuthContext / ToastContext | Session and UI feedback |
-| api / apiForm / blob helpers | Configured API origin, auth headers, JSON, uploads and file fetching |
+| api / apiForm / apiUpload / blob helpers | Configured API origin, auth headers, JSON, uploads with progress, file fetching, the 1-hour file cache and offline copies (cleared on sign-out) |
 
 Annotations remain a backend-only feature; PDF.js's built-in annotation layer is unrelated to the application's sticky-note API. Viewer restrictions deter copying/printing but do not guarantee screenshot or download prevention.
 

@@ -31,12 +31,13 @@ export function Privacy() {
         <li><strong>Your account:</strong> name and email. If you sign up with a password, we store only a hashed version of it. If you sign in with Google, we store your Google account ID, name, email and profile picture.</li>
         <li><strong>Your notes:</strong> files you upload (PDFs and images, kept with our file host Cloudinary), Google Drive links you add (the file itself stays in your Drive), and each note&apos;s title, description and folder.</li>
         <li><strong>Community activity:</strong> notes you contribute, comments you post, spaces you join, and annotations you add to notes.</li>
+        <li><strong>Note views:</strong> when someone opens a public or Community note, we add one to its view count (at most once a day per person) and to the owner&apos;s daily total shown on their profile. For visitors who aren&apos;t signed in we keep a one-way hash of their IP address and browser for 2 days, only to avoid counting the same visit twice; it can&apos;t be turned back into the IP address. We don&apos;t record who viewed a note.</li>
         <li><strong>Usage analytics:</strong> the site loads Google Tag Manager, which can load Google analytics tools. These may set cookies and record pages visited, device and browser type.</li>
       </ul>
 
       <h2>What stays in your browser</h2>
       <p>
-        Your browser keeps your sign-in session, theme, view settings, bookmarks, joined spaces, and a cache of files you have opened so they load faster.
+        Your browser keeps your sign-in session, theme, view settings, bookmarks, joined spaces, a cache of files you have opened so they load faster, and any notes you choose to <strong>Save offline</strong>. Signing out removes the cached and offline files.
         Bookmarks are saved only in that browser. Clearing the site&apos;s data in your browser removes all of this.
       </p>
 
@@ -117,7 +118,7 @@ export function Terms() {
 const FAQ = [
   {
     q: 'How do I upload a note?',
-    a: <>In <Link to="/dashboard">My Files</Link>, press <strong>Upload</strong> (or drag a file onto the page), choose a file or paste a Google Drive link, add a title, pick a folder, and press Upload file.</>,
+    a: <>In <Link to="/dashboard">My Files</Link>, press <strong>Upload</strong> (or drag files onto the page), choose a file or paste a Google Drive link, add a title, pick a folder, and press Upload file. You can choose several files, or a whole folder with <strong>Upload a folder instead</strong>; a panel in the corner shows each upload's progress, and you can keep using the site meanwhile.</>,
   },
   {
     q: "Why won't my Google Drive file open?",
@@ -138,6 +139,14 @@ const FAQ = [
   {
     q: 'How do I find notes in Community?',
     a: <>Type at least two letters in the search box on the <Link to="/community">Community</Link> page to search every space by note title and description, or use the search box inside a space to search just that space.</>,
+  },
+  {
+    q: 'What are the numbers on my profile?',
+    a: <>Your profile shows how many of your notes are in Community, how many times your public and Community notes were viewed, and a chart of the last 30 days. Each person counts once a day per note, and your own views don&apos;t count.</>,
+  },
+  {
+    q: 'Can I read notes without internet?',
+    a: <>Yes. Bookmark a note, open <strong>Bookmarks</strong> in My Files and press the cloud button next to it. The note is saved on this device and opens even without a connection. Signing out removes saved copies.</>,
   },
   {
     q: 'Where are my bookmarks?',

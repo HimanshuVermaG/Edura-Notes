@@ -1,7 +1,7 @@
 import { useParams, useLocation, useNavigate, Link } from 'react-router-dom';
 import { useState, useEffect, useCallback } from 'react';
 import { Moon, Sun } from 'lucide-react';
-import { api } from '../api/client';
+import { api, getOfflineNote } from '../api/client';
 import SecureNoteViewerLazy from '../components/SecureNoteViewerLazy';
 import { useSeo } from '../utils/seo';
 import { loadErrorMessage } from '../utils/loadError';
@@ -44,7 +44,12 @@ export default function FullScreenPdfView() {
   useEffect(() => {
     api(`/notes/${id}`)
       .then(setNote)
-      .catch((err) => setError(loadErrorMessage(err, 'Note not found')))
+      .catch(async (err) => {
+        // No connection: open the copy saved with "Save offline", if any.
+        const saved = !err.status && await getOfflineNote(id);
+        if (saved) setNote(saved.note);
+        else setError(loadErrorMessage(err, 'Note not found'));
+      })
       .finally(() => setLoading(false));
   }, [id]);
 

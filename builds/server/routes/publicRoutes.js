@@ -1,13 +1,18 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import fs from 'fs';
 import { Readable } from 'stream';
 import Note from '../models/Note.js';
 import User from '../models/User.js';
 import Folder from '../models/Folder.js';
+import NoteView from '../models/NoteView.js';
+import DailyViews from '../models/DailyViews.js';
+import { optionalAuthMiddleware } from '../middleware/authMiddleware.js';
 import { getUploadPath } from '../middleware/uploadMiddleware.js';
 import { fetchDriveStream, extractDriveFileId, driveErrorResponse } from '../lib/driveHelper.js';
 import { sanitizeFilenameForHeader } from '../lib/http.js';
-import { activeNoteFilter, publicNoteFilter } from '../lib/noteVisibility.js';
+import { activeNoteFilter, approvedCommunityNoteFilter, publicNoteFilter } from '../lib/noteVisibility.js';
+import { CRAWLER_UA, dayKey, lastNDays, viewerKey } from '../lib/viewStats.js';
 import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
 
 function getMimeType(note) {
@@ -188,6 +193,76 @@ router.get('/profile/:userId', async (req, res) => {
     res.json({ user: { _id: user._id, name: user.name, picture: user.picture || '', bio: user.bio, socialLinks: user.socialLinks, badges }, folders, notes });
   } catch (err) {
     res.status(500).json({ message: err.message || 'Failed to load profile' });
+  }
+});
+
+// GET /api/public/profile/:userId/stats — contribution and view numbers for the profile page.
+router.get('/profile/:userId/stats', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    if (!(await User.exists({ _id: userId }))) return res.status(404).json({ message: 'User not found' });
+    const ownerId = new mongoose.Types.ObjectId(userId);
+    const since = lastNDays([], 30)[0].day;
+    const [publicNotes, communityRows, viewTotals, dailyRows, topNotes] = await Promise.all([
+      Note.countDocuments(publicNoteFilter({ userId: ownerId })),
+      Note.aggregate([
+        { $match: approvedCommunityNoteFilter({ userId: ownerId }) },
+        { $group: { _id: '$communitySpaceId', count: { $sum: 1 } } },
+        { $lookup: { from: 'communityspaces', localField: '_id', foreignField: '_id', as: 'space' } },
+        { $project: { count: 1, name: { $ifNull: [{ $arrayElemAt: ['$space.name', 0] }, 'Removed space'] } } },
+        { $sort: { count: -1, name: 1 } },
+      ]),
+      Note.aggregate([
+        { $match: publicNoteFilter({ userId: ownerId }) },
+        { $group: { _id: null, views: { $sum: '$viewCount' } } },
+      ]),
+      DailyViews.find({ ownerId, day: { $gte: since } }).select('day views -_id').lean(),
+      Note.find(publicNoteFilter({ userId: ownerId, viewCount: { $gt: 0 } }))
+        .select('title viewCount')
+        .sort({ viewCount: -1, _id: -1 })
+        .limit(3)
+        .lean(),
+    ]);
+    res.json({
+      publicNotes,
+      communityNotes: communityRows.reduce((sum, row) => sum + row.count, 0),
+      spaces: communityRows.map((row) => ({ _id: row._id, name: row.name, count: row.count })),
+      totalViews: viewTotals[0]?.views || 0,
+      last30: lastNDays(dailyRows, 30),
+      topNotes,
+    });
+  } catch (err) {
+    console.error('[publicRoutes] GET /profile/:userId/stats error:', err);
+    res.status(500).json({ message: 'Failed to load profile stats' });
+  }
+});
+
+// POST /api/public/notes/:id/view — count one view per viewer per note per day.
+// shortcut: per-day de-duplication only, add rate limiting if view counts get gamed.
+router.post('/notes/:id/view', optionalAuthMiddleware, async (req, res) => {
+  try {
+    const note = await Note.findOne(publicNoteFilter({ _id: req.params.id })).select('userId').lean();
+    if (!note) return res.status(404).json({ message: 'Note not found or private' });
+    const userAgent = req.get('user-agent') || '';
+    const isOwner = req.user && String(req.user._id) === String(note.userId);
+    if (isOwner || CRAWLER_UA.test(userAgent)) return res.status(204).end();
+
+    const day = dayKey();
+    const key = viewerKey({ userId: req.user?._id, ip: req.ip, userAgent, day, secret: process.env.JWT_SECRET });
+    try {
+      await NoteView.create({ noteId: note._id, viewerKey: key, day });
+    } catch (err) {
+      if (err.code === 11000) return res.status(204).end(); // already counted today
+      throw err;
+    }
+    await Promise.all([
+      Note.updateOne({ _id: note._id }, { $inc: { viewCount: 1 } }, { timestamps: false }),
+      DailyViews.updateOne({ ownerId: note.userId, day }, { $inc: { views: 1 } }, { upsert: true }),
+    ]);
+    res.status(204).end();
+  } catch (err) {
+    console.error('[publicRoutes] POST /notes/:id/view error:', err);
+    res.status(500).json({ message: 'Failed to record view' });
   }
 });
 

@@ -55,13 +55,48 @@ export async function apiForm(url, formData, options = {}) {
   return data;
 }
 
+// Multipart upload with progress (fetch can't report upload progress).
+// onProgress gets 0–100; aborting the signal rejects with an AbortError.
+export function apiUpload(url, formData, { onProgress, signal, method = 'POST' } = {}) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Upload cancelled', 'AbortError'));
+      return;
+    }
+    const token = getToken();
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, getApiUrl(url));
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100));
+    };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText || '{}'); } catch { /* non-JSON error page */ }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data);
+        return;
+      }
+      if (xhr.status === 401) notifyUnauthorized(!!token);
+      reject(Object.assign(new Error(data.message || xhr.statusText || 'Upload failed'), { status: xhr.status }));
+    };
+    xhr.onerror = () => reject(Object.assign(new Error("Can't reach the server. Check your connection and try again."), { status: 0 }));
+    xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
+    signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+    xhr.send(formData);
+  });
+}
+
 // ─── IndexedDB Blob Cache ─────────────────────────────────────────────────────
 // Persists downloaded file blobs across page reloads and browser sessions.
 // Uses a TTL of 1 hour so stale files don't linger forever.
 
 const IDB_NAME = 'edura-blob-cache';
 const IDB_STORE = 'blobs';
-const IDB_VERSION = 1;
+const IDB_VERSION = 2;
+// Notes saved with "Save offline": { noteId, fileUrl, blob, note, savedAt }, no TTL.
+// shortcut: offline copies don't refresh when the owner replaces the file; re-save to update.
+const OFFLINE_STORE = 'offline';
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 
 let _db = null;
@@ -71,10 +106,16 @@ function openDB() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(IDB_NAME, IDB_VERSION);
     req.onupgradeneeded = (e) => {
-      e.target.result.createObjectStore(IDB_STORE, { keyPath: 'url' });
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE, { keyPath: 'url' });
+      if (!db.objectStoreNames.contains(OFFLINE_STORE)) {
+        db.createObjectStore(OFFLINE_STORE, { keyPath: 'noteId' }).createIndex('fileUrl', 'fileUrl');
+      }
     };
     req.onsuccess = (e) => {
       _db = e.target.result;
+      // Another tab is upgrading the database: let it, and reopen on next use.
+      _db.onversionchange = () => { _db.close(); _db = null; };
       resolve(_db);
     };
     req.onerror = () => reject(req.error);
@@ -150,17 +191,44 @@ export async function invalidateBlobCache(url) {
   await idbDelete(url);
 }
 
-// Clears every cached blob. Must be called on sign-out: cacheGet() is checked
-// before any auth/network call, so without this a file viewed while signed
-// in stays servable (with zero auth check) to anyone using the same browser
-// profile for up to the cache's TTL, even after logout.
+// Runs one request on a store and resolves with its result once the transaction commits.
+function idbRequest(storeName, mode, run) {
+  return openDB().then((db) => new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, mode);
+    const req = run(tx.objectStore(storeName));
+    tx.oncomplete = () => resolve(req.result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  }));
+}
+
+// fileUrl is the URL the viewer loads the note from (see utils/offlineNotes.js).
+export async function saveNoteOffline(note, fileUrl) {
+  const blob = await apiGetBlob(fileUrl);
+  const record = { noteId: String(note._id), fileUrl, blob, note, savedAt: Date.now() };
+  await idbRequest(OFFLINE_STORE, 'readwrite', (store) => store.put(record));
+  return record;
+}
+
+export const removeNoteOffline = (noteId) => idbRequest(OFFLINE_STORE, 'readwrite', (store) => store.delete(String(noteId)));
+export const listOfflineNotes = () => idbRequest(OFFLINE_STORE, 'readonly', (store) => store.getAll()).catch(() => []);
+export const getOfflineNote = (noteId) => idbRequest(OFFLINE_STORE, 'readonly', (store) => store.get(String(noteId))).catch(() => null);
+const getOfflineBlob = (fileUrl) => idbRequest(OFFLINE_STORE, 'readonly', (store) => store.index('fileUrl').get(fileUrl))
+  .then((record) => record?.blob || null)
+  .catch(() => null);
+
+// Clears every cached blob and every offline copy. Must be called on sign-out:
+// cacheGet() is checked before any auth/network call, so without this a file
+// viewed while signed in stays servable (with zero auth check) to anyone using
+// the same browser profile for up to the cache's TTL, even after logout.
 export async function clearBlobCache() {
   memCache.clear();
   try {
     const db = await openDB();
     await new Promise((resolve) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const tx = db.transaction([IDB_STORE, OFFLINE_STORE], 'readwrite');
       tx.objectStore(IDB_STORE).clear();
+      tx.objectStore(OFFLINE_STORE).clear();
       tx.oncomplete = resolve;
       tx.onerror = resolve;
     });
@@ -175,9 +243,17 @@ export async function apiGetBlob(url) {
   if (cached) return cached;
 
   const token = getToken();
-  const res = await fetch(getApiUrl(url), {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
+  let res;
+  try {
+    res = await fetch(getApiUrl(url), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  } catch (err) {
+    // No connection: use the copy saved with "Save offline", if there is one.
+    const saved = await getOfflineBlob(url);
+    if (saved) return saved;
+    throw err;
+  }
   if (!res.ok) {
     if (res.status === 401) notifyUnauthorized(!!token);
     const contentType = res.headers.get('Content-Type') || '';
@@ -200,10 +276,18 @@ export async function apiGetBlobWithProgress(url, onProgress, signal) {
   }
 
   const token = getToken();
-  const res = await fetch(getApiUrl(url), {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-    signal,
-  });
+  let res;
+  try {
+    res = await fetch(getApiUrl(url), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal,
+    });
+  } catch (err) {
+    const saved = err.name !== 'AbortError' && await getOfflineBlob(url);
+    if (!saved) throw err;
+    if (onProgress) onProgress(100);
+    return saved;
+  }
 
   if (!res.ok) {
     if (res.status === 401) notifyUnauthorized(!!token);

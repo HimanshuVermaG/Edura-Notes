@@ -11,6 +11,8 @@ import publicRoutes from './routes/publicRoutes.js';
 import communityRoutes from './routes/communityRoutes.js';
 import annotationRoutes from './routes/annotationRoutes.js';
 const app = express();
+// Behind Vercel's proxy: req.ip must be the visitor's IP (used to de-duplicate note views).
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5001;
 const isVercel = process.env.VERCEL === '1';
 

@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useEffect, useState } from 'react';
 import useDarkMode from '../hooks/useDarkMode';
+import useOnlineStatus from '../hooks/useOnlineStatus';
 import AccountMenu from './AccountMenu';
 import MobileTabBar from './MobileTabBar';
 
@@ -59,6 +60,7 @@ export default function Layout({ children }) {
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const { show: showScrollTop, scrolled } = useScrollTop();
   const location = useLocation();
+  const online = useOnlineStatus();
 
   const handleSignOut = () => {
     signOut();
@@ -190,6 +192,11 @@ export default function Layout({ children }) {
         </nav>
       </header>
 
+      {!online && (
+        <div className="offline-bar" role="status">
+          You&apos;re offline.{isAuthenticated && <> <Link to="/dashboard?view=bookmarks">Notes saved on this device</Link> still open.</>}
+        </div>
+      )}
       <main id="main-content" tabIndex={-1} className="flex-grow-1 container py-4 edura-page-fade">{children}</main>
 
       <footer className="edura-footer">
