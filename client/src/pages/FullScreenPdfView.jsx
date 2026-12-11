@@ -15,7 +15,7 @@ export default function FullScreenPdfView() {
   useSeo({ title: 'View Note', canonicalPath: `/notes/${id}/view`, noindex: true });
   const location = useLocation();
   const navigate = useNavigate();
-  const from = location.state?.from || '/manage';
+  const from = location.state?.from || '/dashboard';
   const [note, setNote] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -62,7 +62,7 @@ export default function FullScreenPdfView() {
     return (
       <div className="fullscreen-pdf-loading d-flex flex-column align-items-center justify-content-center gap-3">
         <p className="text-danger mb-0">{error || 'Note not found'}</p>
-        <Link to="/manage" className="btn btn-edura px-4">
+        <Link to="/dashboard" className="btn btn-edura px-4">
           Back to My Files
         </Link>
       </div>

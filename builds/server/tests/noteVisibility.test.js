@@ -408,6 +408,51 @@ test('notes list includes the Community space name so My Files can show review s
   assert.equal(byTitle['Personal note'].communitySpaceId ?? null, null);
 });
 
+test('notes list sorts by name (case-insensitive) and by size, ignoring unknown sort values', async () => {
+  await makeNote({ title: 'banana', size: 300 });
+  await makeNote({ title: 'Apple', size: 100 });
+  await makeNote({ title: 'cherry', size: 200 });
+  const titles = async (sort) => {
+    const res = await request(app).get(`/api/notes?limit=10&sort=${sort}`).set(auth(ownerToken));
+    assert.equal(res.status, 200);
+    return res.body.notes.map((note) => note.title);
+  };
+  assert.deepEqual(await titles('name'), ['Apple', 'banana', 'cherry']);
+  assert.deepEqual(await titles('size'), ['banana', 'cherry', 'Apple']);
+  assert.equal((await titles('__proto__')).length, 3);
+});
+
+test('community search finds approved notes by title or description and nothing else', async () => {
+  const otherSpace = await CommunitySpace.create({ name: 'Other space', code: 'OTH', topics: ['General'], adminId: admin._id });
+  const community = { communitySpaceId: space._id, communityTopic: 'General', status: 'approved' };
+  await makeNote({ ...community, title: 'Deadlock (notes)' });
+  await makeNote({ ...community, title: 'Scheduling', description: 'Covers deadlock avoidance' });
+  await makeNote({ ...community, title: 'Deadlock pending', status: 'pending' });
+  await makeNote({ ...community, title: 'Deadlock rejected', status: 'rejected' });
+  await makeNote({ ...community, title: 'Deadlock trashed', deletedAt: new Date() });
+  await makeNote({ title: 'Deadlock personal' });
+  await makeNote({ ...community, communitySpaceId: otherSpace._id, title: 'Deadlock elsewhere' });
+
+  const search = (query) => request(app).get(`/api/community-spaces/search?${query}`);
+
+  const all = await search('q=deadlock');
+  assert.equal(all.status, 200);
+  assert.deepEqual(all.body.notes.map((note) => note.title).sort(), ['Deadlock (notes)', 'Deadlock elsewhere', 'Scheduling']);
+  assert.equal(all.body.notes.find((note) => note.title === 'Scheduling').communitySpaceId.name, space.name);
+
+  const inSpace = await search(`q=DEADLOCK&spaceId=${space._id}`);
+  assert.deepEqual(inSpace.body.notes.map((note) => note.title).sort(), ['Deadlock (notes)', 'Scheduling']);
+
+  const regexChars = await search(`q=${encodeURIComponent('(notes)')}`);
+  assert.deepEqual(regexChars.body.notes.map((note) => note.title), ['Deadlock (notes)']);
+  assert.equal((await search('q=.*')).body.total, 0);
+
+  assert.equal((await search('q=d')).status, 400);
+  assert.equal((await search(`q=${'x'.repeat(101)}`)).status, 400);
+  assert.equal((await search('q=deadlock&spaceId=not-an-id')).status, 404);
+  assert.equal((await search(`q=deadlock&spaceId=${new mongoose.Types.ObjectId()}`)).status, 404);
+});
+
 test('recent note sorting uses upload time, paginates consistently, and excludes Trash', async () => {
   const olderUpload = await makeNote({ title: 'Older upload' });
   const newerUpload = await makeNote({ title: 'Newer upload' });

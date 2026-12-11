@@ -13,7 +13,8 @@ import GateHomepageSkeleton from '../components/community/GateHomepageSkeleton';
 import Layout from '../components/Layout';
 import useBookmarks from '../hooks/useBookmarks';
 import { useSeo } from '../utils/seo';
-import { COMMUNITY_PAGE_SIZE, communityFeedUrl, updateCommunitySearchParams } from '../utils/communityFeed';
+import { COMMUNITY_PAGE_SIZE, COMMUNITY_SEARCH_MIN_LENGTH, communityFeedUrl, updateCommunitySearchParams } from '../utils/communityFeed';
+import CommunityNoteSearch from '../components/community/CommunityNoteSearch';
 
 export default function Community() {
   useSeo({
@@ -272,6 +273,16 @@ export default function Community() {
                 joinedSpaces={joinedSpaces}
                 toggleJoinSpace={toggleJoinSpace}
                 notesCountBySpace={notesCountBySpace}
+                noteResults={searchQuery.trim().length >= COMMUNITY_SEARCH_MIN_LENGTH && (
+                  <CommunityNoteSearch
+                    query={searchQuery}
+                    showSpace
+                    bookmarks={bookmarks}
+                    toggleBookmark={toggleBookmark}
+                    handleSelectNote={handleSelectNote}
+                    currentUser={user}
+                  />
+                )}
               />
             </>
           ) : (

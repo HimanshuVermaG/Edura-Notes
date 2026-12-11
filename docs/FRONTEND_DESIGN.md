@@ -8,7 +8,9 @@ The React/Vite client uses Bootstrap, Inter body text, Plus Jakarta Sans heading
 
 `WorkspaceSidebar` supplies a 280px desktop sidebar with My Files and Community links. Dashboard uses `MyFilesSidebar`; Community supplies its own discovery/topic navigation; Public Profile supplies Public Files and All Notes. Blue active states, focus outlines, breadcrumbs, compact controls and scannable tables create continuity. On mobile the sidebar becomes compact horizontal navigation; file tables scroll inside their own area.
 
-The top navbar links signed-in users to My Files, Score Calculator and Public profile. The avatar/initials button opens Edit Profile without showing the user's full name in the navbar. Theme and sign-out controls remain available. Guests have Score Calculator, theme, Sign In and Sign Up. Community belongs in workspace sidebars and the footer, not the top navbar. The brand links to the home redirect. The profile modal edits name, bio and social links; the public profile itself is read-only.
+The top navbar links signed-in users to My Files, Community and Score Calculator, with a primary **Upload** button (`/dashboard?upload=1`, plus `folderId` when a folder is open). The avatar/initials button opens `AccountMenu` (Edit profile, My profile, Help, Dark mode, Sign out); it closes on Escape or an outside click and returns focus to the avatar. Below the `lg` breakpoint the collapsed navbar lists those items directly. Guests have Community, Score Calculator, theme, Sign In and Sign Up. The brand (notebook-pen logo) links to `/`. The profile modal edits name, bio and social links; the public profile itself is read-only.
+
+On phones (≤767px) `MobileTabBar` adds a fixed bottom bar: My Files, Community, Upload and Account (the same account menu as a sheet) when signed in; Home, Community, Score Calc and Sign in for guests. `.has-mobile-tab-bar` pads the page so the footer, toasts, the bulk-action bar and the scroll-to-top button stay above it.
 
 ## 2. Routes and URL state
 
@@ -17,7 +19,7 @@ The top navbar links signed-in users to My Files, Score Calculator and Public pr
 | `/` | Any | Redirect to Dashboard if signed in, otherwise Community |
 | `/dashboard` | Signed in | Top-level My Files; `folderId` for browsing; `view=all`, `recent`, `bookmarks`, or `trash` |
 | `/manage` | Signed in | Upload and folder/note management; `folderId` preserves folder location |
-| `/community` | Public browsing | `space`, `topic`, `page`, `note`; joining, contributing and voting require authentication |
+| `/community` | Public browsing | `space`, `topic`, `page`, `note`; joining and contributing require authentication |
 | `/profile/:userId` | Public, subject to API eligibility | `folderId` for browsing or `view=all`; search/sort are local state |
 | `/view/note/:id` | Public note access | Public full-screen viewer |
 | `/notes/:id/view` | Signed in | Personal full-screen viewer |
@@ -29,9 +31,9 @@ The top navbar links signed-in users to My Files, Score Calculator and Public pr
 | `/admin/users`, `/admin/users/:userId` | Admin | User, storage and note administration |
 | `/admin/view/note/:noteId` | Admin | Standalone admin viewer |
 
-Compatibility redirects: `/home` → `/dashboard`, `/explore` → `/community`, `/notes/new` → `/manage`, `/signup` → sign-up tab on `/signin`, `/admin` → admin dashboard. Unmatched routes redirect to `/`. Admin pages use AdminLayout except the standalone viewer. Public and personal full-screen viewers omit the normal Layout.
+Compatibility redirects: `/home` → `/dashboard`, `/explore` → `/community`, `/notes/new` → `/dashboard?upload=1`, `/manage` → `/dashboard` (keeps `folderId` / `view=all`, otherwise opens the upload dialog), `/signup` → sign-up tab on `/signin`, `/admin` → admin dashboard. Unmatched routes redirect to `/`. Admin pages use AdminLayout except the standalone viewer. Public and personal full-screen viewers omit the normal Layout.
 
-## 3. My Files and Manage & Upload
+## 3. My Files
 
 ### My Files
 
@@ -40,23 +42,25 @@ Top-level My Files shows Root and Uncategorized as siblings. Folder navigation s
 - Recent lists all active notes by original upload time (`sort=uploaded`), paginated; editing does not make an old upload recent.
 - Bookmarks use browser-local, per-user IDs. The client loads accessible notes through batches of at most 100 IDs and preserves saved order; inaccessible results are omitted. Star controls synchronize through the shared hook.
 - Trash uses deletion dates and provides restore, permanent deletion and empty-trash. Its API fetch also expires trash older than 30 days.
-- The sidebar includes Recent, Bookmarks, Trash, a compact storage meter and Manage & Upload. Storage counts app-stored bytes including Trash, excludes Drive links and reports unknown sizes. A zero-byte quota is handled explicitly.
+- The sidebar includes Recent, Bookmarks, Trash, a compact storage meter and an Upload button. Storage counts app-stored bytes including Trash, excludes Drive links and reports unknown sizes. A zero-byte quota is handled explicitly.
 
-### Manage & Upload
+### Upload, folders and bulk actions
 
-Manage intentionally has no workspace sidebar. It retains the upload-limit warning, detailed storage display, file/Drive-link upload modes, editable folder browser, notes grid/list, sorting, pagination and bulk actions. Trash is accessed from Dashboard.
+The old Manage page was merged into My Files. The toolbar has **Upload** (dialog with file or Drive-link mode, title prefilled from the file name, folder, visibility, description), **New folder**, a **Sort** select (Last modified, Date uploaded, Name, Size; sent to the API as `sort=`) and **Select**. Dragging one file onto My Files opens the upload dialog for the open folder. `/dashboard?upload=1` opens the dialog (used by the header Upload button).
+
+Select mode adds checkboxes to the owner's notes and a sticky bar with Select all on this page, Move, Make public, Make private and Move to Trash (with Undo). Selection resets whenever the list changes. Ordinary folder rows have Rename, Move and Delete buttons.
 
 The current folder preselects an upload destination; the folder picker can override it. Without a destination, notes go to Uncategorized. New ordinary folders default under Root. Shared pickers support full paths and deep nesting, including Edit Note.
 
-Folder controls support create, rename, move and delete. Moves retain the folder's attached notes and descendants. The server validates ownership, cycles and case-insensitive sibling uniqueness. System folders are protected, and Uncategorized accepts notes but no subfolders. Deleting an ordinary folder moves direct notes to Uncategorized and promotes direct children; a sibling-name conflict blocks deletion. Single-note deletion uses Trash, while Manage bulk deletion currently permanently deletes.
+Folder controls support create, rename, move and delete. Moves retain the folder's attached notes and descendants. The server validates ownership, cycles and case-insensitive sibling uniqueness. System folders are protected, and Uncategorized accepts notes but no subfolders. Deleting an ordinary folder moves direct notes to Uncategorized and promotes direct children; a sibling-name conflict blocks deletion. Single and bulk note deletion both move notes to Trash and offer Undo.
 
 ## 4. Community workspace
 
-Discovery uses the shared sidebar with Joined Spaces, Discover and category navigation. A main search toolbar filters space discovery. Top Contributors appear as a compact strip; space rows show name/description, category, member count, approved note count and membership action.
+Discovery uses the shared sidebar with Joined Spaces, Discover and category navigation. A main search toolbar filters space discovery; from 2 characters it also lists matching approved notes from every space (title and description, debounced 300 ms) right under the search box, each with its space and topic. Inside a space, a second search box searches that space only and replaces the topic table until Clear is pressed or another topic is picked. Top Contributors appear as a compact strip; space rows show name/description, category, member count, approved note count and membership action.
 
 Inside a space, the sidebar offers return-to-spaces and topics with note counts. Breadcrumbs show Community → Space → Topic. The heading retains description, membership controls and Contribute. Notes use a table with title, contributor, date added and bookmark/action controls; there is no grid/list toggle. Feed ordering is newest-first with pagination.
 
-Space summaries, contributor summaries, paginated topic feeds and note detail are fetched separately. Existing URL parameters preserve direct links and browser navigation. Joining/leaving, contributing an existing personal note, removing one's own contribution, voting, bookmarking and opening notes remain supported. Contributions start pending review; normal Community feeds contain only active approved contributions.
+Space summaries, contributor summaries, paginated topic feeds and note detail are fetched separately. Existing URL parameters preserve direct links and browser navigation. Joining/leaving, contributing an existing personal note, removing one's own contribution, bookmarking and opening notes remain supported. Contributions start pending review; normal Community feeds contain only active approved contributions.
 
 SecureNoteModal opens via the `note` parameter. The viewer no longer has a comment button or comment panel. Comment endpoints remain on the backend; do not describe them as an available viewer interaction. Shared star controls match My Files and Public Profile.
 
@@ -88,13 +92,18 @@ Global search matches titles, descriptions and original filenames across folders
 | Component/helper | Use |
 |---|---|
 | Layout / EditProfileModal | Navbar, footer, theme toggle and account profile editing |
+| AccountMenu / MobileTabBar | Header account dropdown (also the phone tab bar's Account sheet) and the phone bottom tab bar |
+| AppModal | Shared dialog: Escape/backdrop close, focus on open and back to the opener on close |
+| UploadNoteModal / uploadFile utilities | Upload dialog (file or Drive link) and file type/size checks |
+| FolderDialogs / useFolderActions | New folder, move folder and move notes dialogs; folder create/rename/move/delete calls |
+| TableSkeleton | Loading placeholder rows for file and Community tables |
+| CommunityNoteSearch | Debounced Community note search results, reusing GateNoteList |
 | WorkspaceSidebar / MyFilesSidebar / CommunitySidebar | Shared navigation shell and context-specific items |
 | DriveFileTable | Personal file table and owner actions; Public Profile reuses presentation styles with its own read-only table |
 | FolderTreeSelect / folderTree utilities | Deep hierarchy options, full paths, descendants and malformed-link safeguards |
 | useBookmarks / bookmarks utilities | User-scoped localStorage and same-tab/cross-tab synchronization |
 | publicProfileFiles | Public display tree, folder retention, global search and sorted note selection |
 | SortBySelect / sortNotes | Name, Size and Time choices |
-| NoteCard / ViewModeToggle | Still used in management flows; not the Community or Public Profile presentation |
 | SecureNoteViewer / SecureNoteViewerLazy | Image/PDF display, lazy pages and blob loading |
 | AuthContext / ToastContext | Session and UI feedback |
 | api / apiForm / blob helpers | Configured API origin, auth headers, JSON, uploads and file fetching |

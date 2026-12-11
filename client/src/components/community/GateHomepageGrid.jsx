@@ -28,6 +28,7 @@ export default function GateHomepageGrid({
   joinedSpaces = [],
   toggleJoinSpace,
   notesCountBySpace = {},
+  noteResults = null,
 }) {
   const filteredSpaces = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase();
@@ -55,13 +56,13 @@ export default function GateHomepageGrid({
         <p className="community-page-description">Find a space, explore shared notes, and learn with other contributors.</p>
         <div className="drive-files-toolbar">
           <div className="drive-search input-group">
-            <label className="visually-hidden" htmlFor="community-space-search">Search spaces</label>
+            <label className="visually-hidden" htmlFor="community-space-search">Search spaces and notes</label>
             <span className="input-group-text bg-edura-card border-end-0"><Search size={17} aria-hidden="true" /></span>
             <input
               id="community-space-search"
               className="form-control border-start-0"
               type="search"
-              placeholder="Search spaces, descriptions, or tags"
+              placeholder="Search spaces and notes"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
             />
@@ -69,6 +70,8 @@ export default function GateHomepageGrid({
           </div>
         </div>
       </header>
+
+      {noteResults}
 
       {topContributors.length > 0 && (
         <section className="community-contributors-section" aria-labelledby="community-contributors-heading">

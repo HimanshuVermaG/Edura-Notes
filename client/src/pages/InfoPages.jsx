@@ -117,7 +117,7 @@ export function Terms() {
 const FAQ = [
   {
     q: 'How do I upload a note?',
-    a: <>Open <Link to="/manage">Manage &amp; Upload</Link>, choose a file or paste a Google Drive link, add a title, pick a folder, and press Upload.</>,
+    a: <>In <Link to="/dashboard">My Files</Link>, press <strong>Upload</strong> (or drag a file onto the page), choose a file or paste a Google Drive link, add a title, pick a folder, and press Upload file.</>,
   },
   {
     q: "Why won't my Google Drive file open?",
@@ -136,12 +136,16 @@ const FAQ = [
     a: <>Open a space in <Link to="/community">Community</Link>, and press <strong>Contribute</strong> (this also joins the space). Pick one of your notes and a topic. A moderator reviews it before it appears.</>,
   },
   {
+    q: 'How do I find notes in Community?',
+    a: <>Type at least two letters in the search box on the <Link to="/community">Community</Link> page to search every space by note title and description, or use the search box inside a space to search just that space.</>,
+  },
+  {
     q: 'Where are my bookmarks?',
     a: <>Press the star on any note to bookmark it, then find it under <strong>Bookmarks</strong> in My Files. Bookmarks are saved in the browser you used.</>,
   },
   {
     q: 'I deleted a note by mistake.',
-    a: <>Open <strong>Trash</strong> in My Files and restore it. Notes stay in Trash for 30 days.</>,
+    a: <>Right after deleting, press <strong>Undo</strong> in the message at the bottom of the screen. Later, open <strong>Trash</strong> in My Files and restore it. Notes stay in Trash for 30 days.</>,
   },
   {
     q: 'What is the Score Calculator?',

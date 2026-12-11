@@ -47,6 +47,15 @@ router.param('id', rejectInvalidObjectId);
 router.use(authMiddleware);
 
 const NOTES_LIST_MAX_LIMIT = 100;
+// My Files sort options; anything else falls back to last modified. _id keeps pages stable.
+const NOTE_LIST_SORTS = {
+  modified: { updatedAt: -1, _id: -1 },
+  uploaded: { createdAt: -1, _id: -1 },
+  name: { title: 1, _id: 1 },
+  size: { size: -1, _id: -1 },
+};
+// Case-insensitive A–Z for the name sort.
+const NAME_COLLATION = { locale: 'en', strength: 2 };
 
 router.get('/', async (req, res) => {
   try {
@@ -87,18 +96,17 @@ router.get('/', async (req, res) => {
         { originalName: { $regex: escaped, $options: 'i' } },
       ];
     }
-    const noteSort = req.query.sort === 'uploaded'
-      ? { createdAt: -1, _id: -1 }
-      : { updatedAt: -1 };
+    const sortKey = Object.hasOwn(NOTE_LIST_SORTS, req.query.sort) ? req.query.sort : 'modified';
+    let notesQuery = Note.find(filter)
+      .populate('userId', 'name')
+      .populate('communitySpaceId', 'name')
+      .sort(NOTE_LIST_SORTS[sortKey])
+      .skip((page - 1) * limit)
+      .limit(limit);
+    if (sortKey === 'name') notesQuery = notesQuery.collation(NAME_COLLATION);
     const [total, notes] = await Promise.all([
       Note.countDocuments(filter),
-      Note.find(filter)
-        .populate('userId', 'name')
-        .populate('communitySpaceId', 'name')
-        .sort(noteSort)
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .lean(),
+      notesQuery.lean(),
     ]);
     res.json({ notes, total, page, limit });
   } catch (err) {

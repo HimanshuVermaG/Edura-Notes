@@ -103,6 +103,50 @@ router.get('/', optionalAuthMiddleware, async (req, res) => {
 });
 
 // GET /api/community-spaces/:spaceId/notes?topic=General&page=1&limit=20
+const SEARCH_MIN_LENGTH = 2;
+const SEARCH_MAX_LENGTH = 100;
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Search approved Community notes by title or description, optionally inside one space.
+// shortcut: case-insensitive regex scan, switch to a text index when Community notes grow past ~50k.
+router.get('/search', optionalAuthMiddleware, async (req, res) => {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const page = parsePositiveInteger(req.query.page, 1);
+    const limit = parsePositiveInteger(req.query.limit, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
+    if (q.length < SEARCH_MIN_LENGTH || q.length > SEARCH_MAX_LENGTH || !page || !limit) {
+      return res.status(400).json({ message: `Search needs ${SEARCH_MIN_LENGTH} to ${SEARCH_MAX_LENGTH} characters and a positive page and limit` });
+    }
+    const spaceId = typeof req.query.spaceId === 'string' ? req.query.spaceId.trim() : '';
+    if (spaceId && !(mongoose.Types.ObjectId.isValid(spaceId) && await CommunitySpace.exists({ _id: spaceId }))) {
+      return res.status(404).json({ message: 'Community space not found' });
+    }
+
+    const pattern = new RegExp(escapeRegex(q), 'i');
+    const filter = approvedCommunityNoteFilter({
+      ...(spaceId ? { communitySpaceId: new mongoose.Types.ObjectId(spaceId) } : {}),
+      $or: [{ title: pattern }, { description: pattern }],
+    });
+    const total = await Note.countDocuments(filter);
+    const totalPages = Math.ceil(total / limit);
+    if (total === 0 || page > totalPages) {
+      return res.json({ notes: [], page, limit, total, totalPages });
+    }
+    const notes = await Note.find(filter)
+      .select(NOTE_CARD_FIELDS)
+      .populate('userId', 'name picture')
+      .populate('communitySpaceId', 'name')
+      .sort({ createdAt: -1, _id: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean();
+    res.json({ notes, page, limit, total, totalPages });
+  } catch (err) {
+    console.error('[communityRoutes] GET /search error:', err);
+    res.status(500).json({ message: 'Failed to search community notes' });
+  }
+});
+
 router.get('/:spaceId/notes', optionalAuthMiddleware, async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.spaceId)) {

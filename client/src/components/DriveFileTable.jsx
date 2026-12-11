@@ -1,4 +1,4 @@
-import { FileText, Folder, Star, Trash2, RotateCcw, ExternalLink, Pencil } from 'lucide-react';
+import { FileText, Folder, FolderInput, Star, Trash2, RotateCcw, ExternalLink, Pencil } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { getFolderPath, normalizeFolderId } from '../utils/folderTree';
 import { formatBytes } from '../utils/storage';
@@ -39,6 +39,12 @@ export default function DriveFileTable({
   trashMode = false,
   onRestore,
   onPurge,
+  selectable = false,
+  selectedIds = new Set(),
+  onToggleSelect,
+  onRenameFolder,
+  onMoveFolder,
+  onDeleteFolder,
 }) {
   const dateLabel = dateMode === 'uploaded' ? 'Date uploaded' : dateMode === 'deleted' ? 'Date deleted' : 'Date modified';
 
@@ -71,7 +77,15 @@ export default function DriveFileTable({
                 <td>me</td>
                 <td>{formatDate(folder.updatedAt || folder.createdAt)}</td>
                 <td>—</td>
-                <td />
+                <td>
+                  {!folder.systemType && (onRenameFolder || onMoveFolder || onDeleteFolder) && (
+                    <div className="drive-file-actions">
+                      {onRenameFolder && <button type="button" className="drive-file-action" onClick={() => onRenameFolder(folder)} aria-label={`Rename ${folderPath}`} title="Rename"><Pencil size={17} /></button>}
+                      {onMoveFolder && <button type="button" className="drive-file-action" onClick={() => onMoveFolder(folder)} aria-label={`Move ${folderPath}`} title="Move"><FolderInput size={17} /></button>}
+                      {onDeleteFolder && <button type="button" className="drive-file-action danger" onClick={() => onDeleteFolder(folder)} aria-label={`Delete ${folderPath}`} title="Delete folder"><Trash2 size={17} /></button>}
+                    </div>
+                  )}
+                </td>
               </tr>
             );
           })}
@@ -103,6 +117,16 @@ export default function DriveFileTable({
                       </span>
                     </div>
                   ) : (
+                    <div className="drive-file-select-cell">
+                    {selectable && isOwner && (
+                      <input
+                        type="checkbox"
+                        className="form-check-input drive-file-checkbox"
+                        checked={selectedIds.has(String(note._id))}
+                        onChange={() => onToggleSelect?.(String(note._id))}
+                        aria-label={`Select ${title}`}
+                      />
+                    )}
                     <Link to={target} className="drive-file-name-button" title={`Open ${title}`}>
                       <FileText size={20} strokeWidth={1.8} aria-hidden="true" />
                       <span className="drive-file-name-copy">
@@ -112,6 +136,7 @@ export default function DriveFileTable({
                         {status && <span className={`note-status-badge note-status-${status.tone}`} title={`${status.text}. ${status.hint}`}>{status.text}</span>}
                       </span>
                     </Link>
+                    </div>
                   )}
                 </td>
                 <td>{noteOwner(note, currentUserId)}</td>

@@ -1,7 +1,9 @@
-import React from 'react';
-import { Check, FileText, PlusCircle, Users } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, FileText, PlusCircle, Search, Users } from 'lucide-react';
 import CommunityIcon from './CommunityIcon';
 import GateNoteList from './GateNoteList';
+import CommunityNoteSearch from './CommunityNoteSearch';
+import { COMMUNITY_SEARCH_MIN_LENGTH } from '../../utils/communityFeed';
 
 const COLOR_MAP = {
   'from-indigo-600 to-purple-600': '#1e40af',
@@ -31,7 +33,14 @@ export default function GateCommunityDetail({
   onPageChange,
   onRefresh,
 }) {
+  const [noteQuery, setNoteQuery] = useState('');
+  const searching = noteQuery.trim().length >= COMMUNITY_SEARCH_MIN_LENGTH;
   const activeTopic = space.topics?.find((item) => item.title === topic);
+
+  // Picking a topic or another space leaves search mode.
+  useEffect(() => {
+    setNoteQuery('');
+  }, [space.id, topic]);
   const noteCount = space.topics?.reduce((sum, item) => sum + (item.count || 0), 0) || 0;
 
   const handleContributeClick = () => {
@@ -78,30 +87,58 @@ export default function GateCommunityDetail({
             {space.tags.map((tag) => <span key={tag} className="community-category-label">#{tag}</span>)}
           </div>
         )}
+
+        <div className="drive-files-toolbar mt-3">
+          <div className="drive-search input-group">
+            <label className="visually-hidden" htmlFor="community-note-search">Search notes in {space.name}</label>
+            <span className="input-group-text bg-edura-card border-end-0"><Search size={17} aria-hidden="true" /></span>
+            <input
+              id="community-note-search"
+              className="form-control border-start-0"
+              type="search"
+              placeholder={`Search notes in ${space.name}`}
+              value={noteQuery}
+              onChange={(event) => setNoteQuery(event.target.value)}
+            />
+            {noteQuery && <button type="button" className="btn btn-outline-secondary" onClick={() => setNoteQuery('')}>Clear</button>}
+          </div>
+        </div>
       </header>
 
-      <section aria-labelledby="community-topic-heading">
-        <div className="community-section-heading community-spaces-heading">
-          <div>
-            <h2 id="community-topic-heading">{activeTopic?.title || topic}</h2>
-            <p>{totalNotes} {totalNotes === 1 ? 'note' : 'notes'}</p>
-          </div>
-          <span className="community-sort-label">Newest first</span>
-        </div>
-        <GateNoteList
-          notes={notes}
+      {searching ? (
+        <CommunityNoteSearch
+          query={noteQuery}
+          spaceId={space.id}
           bookmarks={bookmarks}
           toggleBookmark={toggleBookmark}
           handleSelectNote={handleSelectNote}
           currentUser={currentUser}
-          onRefresh={onRefresh}
-          page={page}
-          totalPages={totalPages}
-          onPageChange={onPageChange}
-          loading={loading}
-          error={error}
         />
-      </section>
+      ) : (
+
+        <section aria-labelledby="community-topic-heading">
+          <div className="community-section-heading community-spaces-heading">
+            <div>
+              <h2 id="community-topic-heading">{activeTopic?.title || topic}</h2>
+              <p>{totalNotes} {totalNotes === 1 ? 'note' : 'notes'}</p>
+            </div>
+            <span className="community-sort-label">Newest first</span>
+          </div>
+          <GateNoteList
+            notes={notes}
+            bookmarks={bookmarks}
+            toggleBookmark={toggleBookmark}
+            handleSelectNote={handleSelectNote}
+            currentUser={currentUser}
+            onRefresh={onRefresh}
+            page={page}
+            totalPages={totalPages}
+            onPageChange={onPageChange}
+            loading={loading}
+            error={error}
+          />
+        </section>
+      )}
     </div>
   );
 }

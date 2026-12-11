@@ -5,6 +5,14 @@ export function communityFeedUrl(spaceId, topic, page, limit = COMMUNITY_PAGE_SI
   return `/community-spaces/${encodeURIComponent(spaceId)}/notes?${params}`;
 }
 
+export const COMMUNITY_SEARCH_MIN_LENGTH = 2;
+
+export function communitySearchUrl(query, spaceId, page = 1, limit = COMMUNITY_PAGE_SIZE) {
+  const params = new URLSearchParams({ q: query.trim(), page: String(page), limit: String(limit) });
+  if (spaceId) params.set('spaceId', spaceId);
+  return `/community-spaces/search?${params}`;
+}
+
 export function updateCommunitySearchParams(current, updates = {}) {
   const params = new URLSearchParams(current);
   if (updates.back) {

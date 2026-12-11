@@ -1,10 +1,11 @@
-import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { Globe, Link as LinkIcon, NotebookPen } from 'lucide-react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Globe, Link as LinkIcon, NotebookPen, Upload } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { getInitials } from '../utils/avatar';
 import { useEffect, useState } from 'react';
 import useDarkMode from '../hooks/useDarkMode';
+import AccountMenu from './AccountMenu';
+import MobileTabBar from './MobileTabBar';
 
 function useScrollTop() {
   const [show, setShow] = useState(false);
@@ -57,14 +58,26 @@ export default function Layout({ children }) {
   const [dark, setDark] = useDarkMode();
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const { show: showScrollTop, scrolled } = useScrollTop();
+  const location = useLocation();
 
   const handleSignOut = () => {
     signOut();
     navigate('/');
   };
 
+  // Upload opens the dialog on My Files, in the folder already open there.
+  const openFolderId = location.pathname === '/dashboard' ? new URLSearchParams(location.search).get('folderId') : null;
+  const uploadPath = `/dashboard?upload=1${openFolderId ? `&folderId=${encodeURIComponent(openFolderId)}` : ''}`;
+  const accountMenuProps = {
+    user,
+    dark,
+    onToggleDark: () => setDark((value) => !value),
+    onEditProfile: () => setProfileModalOpen(true),
+    onSignOut: handleSignOut,
+  };
+
   return (
-    <div className="d-flex flex-column min-vh-100">
+    <div className="d-flex flex-column min-vh-100 has-mobile-tab-bar">
       <a className="skip-link" href="#main-content">Skip to content</a>
       <header className={`edura-header${scrolled ? ' scrolled' : ''}`}>
         <nav className="navbar navbar-expand-lg navbar-light container">
@@ -77,7 +90,7 @@ export default function Layout({ children }) {
           <button
             type="button"
             className="edura-dark-toggle ms-auto me-3 d-lg-none"
-            onClick={() => setDark(d => !d)}
+            onClick={() => setDark((value) => !value)}
             title={dark ? 'Switch to light mode' : 'Switch to dark mode'}
             aria-label="Toggle dark mode"
           >
@@ -113,43 +126,28 @@ export default function Layout({ children }) {
                       Score Calculator
                     </NavLink>
                   </li>
+                  {/* Below lg the collapsed menu lists everything; at lg the account items live in AccountMenu. */}
                   {user?._id && (
-                    <li className="nav-item">
-                      <NavLink className="nav-link" to={`/profile/${user._id}`} title="Your public profile">
-                        My profile
-                      </NavLink>
+                    <li className="nav-item d-lg-none">
+                      <NavLink className="nav-link" to={`/profile/${user._id}`}>My profile</NavLink>
                     </li>
                   )}
-                  <li className="d-lg-none">
-                    <hr className="my-2" style={{ borderColor: 'var(--edura-border)' }} />
+                  <li className="nav-item d-lg-none">
+                    <button type="button" className="btn btn-link nav-link p-0 text-start" onClick={() => setProfileModalOpen(true)}>Edit profile</button>
                   </li>
-                  <li className="nav-item d-flex align-items-center py-2 py-lg-0 mt-2 mt-lg-0 pt-lg-0">
-                    <button type="button" className="nav-profile-button" onClick={() => setProfileModalOpen(true)} title="Edit Profile" aria-label="Edit Profile">
-                      {user?.picture ? (
-                        <img src={user.picture} alt="" className="nav-user-avatar rounded-circle" width={32} height={32} />
-                      ) : (
-                        <span className="nav-user-initials rounded-circle" aria-hidden>{getInitials(user?.name)}</span>
-                      )}
-                    </button>
-                    <button type="button" className="btn btn-link nav-link d-lg-none ms-2 p-0 text-start" onClick={() => setProfileModalOpen(true)}>
-                      {user?.name || 'Edit profile'}
-                    </button>
-                  </li>
-                  <li className="nav-item d-none d-lg-flex align-items-center gap-2 py-2 py-lg-0">
-                    <button
-                      type="button"
-                      className="edura-dark-toggle"
-                      onClick={() => setDark(d => !d)}
-                      title={dark ? 'Switch to light mode' : 'Switch to dark mode'}
-                      aria-label="Toggle dark mode"
-                    >
-                      {dark ? <SunIcon /> : <MoonIcon />}
-                    </button>
+                  <li className="nav-item d-lg-none">
+                    <NavLink className="nav-link" to="/help">Help</NavLink>
                   </li>
                   <li className="nav-item py-2 py-lg-0">
-                    <button type="button" className="btn btn-edura btn-sm w-100" onClick={handleSignOut}>
-                      Sign Out
-                    </button>
+                    <Link className="btn btn-edura btn-sm w-100 d-inline-flex align-items-center justify-content-center gap-1" to={uploadPath}>
+                      <Upload size={16} aria-hidden="true" /> Upload
+                    </Link>
+                  </li>
+                  <li className="nav-item d-none d-lg-flex align-items-center">
+                    <AccountMenu {...accountMenuProps} />
+                  </li>
+                  <li className="nav-item d-lg-none pb-2">
+                    <button type="button" className="btn btn-outline-secondary btn-sm w-100" onClick={handleSignOut}>Sign out</button>
                   </li>
                 </>
               ) : (
@@ -168,7 +166,7 @@ export default function Layout({ children }) {
                     <button
                       type="button"
                       className="edura-dark-toggle"
-                      onClick={() => setDark(d => !d)}
+                      onClick={() => setDark((value) => !value)}
                       title={dark ? 'Switch to light mode' : 'Switch to dark mode'}
                       aria-label="Toggle dark mode"
                     >
@@ -241,6 +239,8 @@ export default function Layout({ children }) {
       >
         <ArrowUpIcon />
       </button>
+
+      <MobileTabBar isAuthenticated={isAuthenticated} uploadPath={uploadPath} accountMenuProps={accountMenuProps} />
 
       {/* Profile Modal */}
       <EditProfileModal isOpen={profileModalOpen} onClose={() => setProfileModalOpen(false)} user={user} />

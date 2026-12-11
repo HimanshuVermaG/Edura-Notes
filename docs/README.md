@@ -42,9 +42,9 @@ A full-stack notes app where users sign in with Google (or email/password), orga
 ## Main features
 
 - **Google or email sign-in** – JWT-based session; `ADMIN_EMAIL` auto-promotes a matching account to admin on any sign-in method.
-- **My Files (signed-in home)** – A Drive-style workspace with a persistent sidebar for My Files, Recent, Bookmarks, Trash, storage usage, and Manage & Upload. Browse Root and Uncategorized as sibling top-level folders, follow nested folder breadcrumbs, search globally, and view folders and notes in a table.
+- **My Files (signed-in home)** – A Drive-style workspace with a persistent sidebar for My Files, Recent, Bookmarks, Trash, storage usage, and Upload. Browse Root and Uncategorized as sibling top-level folders, follow nested folder breadcrumbs, search globally, and view folders and notes in a table.
 - **Recent, Bookmarks, and Trash** – Recent sorts active notes by original upload time; Bookmarks combines personal and accessible Community notes using browser-local, per-user bookmark storage; Trash supports restore, permanent deletion, and emptying, with purge of entries older than 30 days when Trash is fetched.
-- **Manage & Upload** – Upload PDF/images (max 10 MB) or attach a **Google Drive link** instead of a file; browse nested folders, create/rename/move folders, and manage notes; set public/private; bulk move/delete/visibility actions. The page keeps its detailed storage display and upload-limit warning without the My Files navigation sidebar.
+- **Upload and organize (in My Files)** – Upload PDF/images (max 10 MB) or attach a **Google Drive link** from the Upload dialog, or drag a file onto My Files; create/rename/move/delete folders; sort by last modified, upload date, name or size; select several notes to move, make public/private or move to Trash (with Undo).
 - **Folders** – Nested parent/child folders with no fixed depth cap. Each user has a permanent top-level `Root` directory and a separate top-level `Uncategorized` folder. New folders default under `Root`; uploads without a selected destination go to `Uncategorized`. The main file area follows the open folder with breadcrumbs and immediate child folders; the sidebar provides workspace/view navigation.
 - **Secure note viewer** – PDF/images in-app; no copy, no print, no drag; lazy-loaded PDF pages; PDF.js worker served from app origin.
 - **Community** – Subject-based spaces (e.g. by topic/category) that users can join/leave; browse notes grouped by topic; **contribute** an existing personal note to a space (goes to `pending` review) or **remove** it back to personal-only; bookmark Community notes; Top Contributors strip. Discovery and topic feeds use tables with context-specific sidebar navigation. Viewer comments have been removed from the UI; the backend APIs remain.
@@ -81,8 +81,8 @@ All routes are defined in `client/src/App.jsx`. Protected routes use `ProtectedR
 |------|--------|--------|--------|
 | `/dashboard` | Dashboard | Layout | Shared file sidebar; My Files, Recent, Bookmarks, and Trash views; breadcrumbs, global search, Drive-style table, pagination |
 | `/home` | Redirect → `/dashboard` | — | Legacy path kept for old links |
-| `/manage` | Manage | Layout | No workspace sidebar; upload (file or Drive link), detailed storage, editable folders, notes grid/list, bulk actions |
-| `/notes/new` | Redirect → `/manage` | — | — |
+| `/manage` | Redirect → `/dashboard` | — | Keeps `folderId` / `view=all`; otherwise adds `upload=1` to open the upload dialog |
+| `/notes/new` | Redirect → `/dashboard?upload=1` | — | — |
 | `/notes/:id/view` | FullScreenPdfView | **No** | Secure viewer; zoom; Close → `location.state.from` or `/dashboard` |
 | `/notes/:id/edit` | EditNote | Layout | Title, description, folder, visibility, replace file / Drive link; Save/Cancel/Delete |
 
@@ -110,10 +110,10 @@ All routes are defined in `client/src/App.jsx`. Protected routes use `ProtectedR
 
 ## Page and feature index
 
-- **Community** (`client/src/pages/Community.jsx`) – Drive-style discovery table of lightweight space summaries (search, category filter, joined vs. discover, Top Contributors) or a space detail table with a paginated topic feed. The shared sidebar adapts to discovery or space topics. URL state uses `?space=&topic=&page=&note=`. Notes open in a full-screen `SecureNoteModal` without comments. Voting and bookmarking happen inline; bookmarks share browser-local, per-user storage with My Files and Public Profile.
+- **Community** (`client/src/pages/Community.jsx`) – Drive-style discovery table of lightweight space summaries (search, category filter, joined vs. discover, Top Contributors) or a space detail table with a paginated topic feed. The shared sidebar adapts to discovery or space topics. URL state uses `?space=&topic=&page=&note=`. The discovery search box also searches approved notes in every space (title and description, 2+ characters) and lists matches under it; a second search box inside a space searches only that space and replaces the topic list until cleared. Search text is not kept in the URL. Notes open in a full-screen `SecureNoteModal` without comments. Bookmarking happens inline; bookmarks share browser-local, per-user storage with My Files and Public Profile.
 - **ScoreCalculator** (`client/src/pages/ScoreCalculator.jsx`) – Upload panel (two dropzones + marking-scheme settings) → parses the saved NTA HTML client-side (`client/src/utils/scoreCalculatorEngine.js`) → renders Candidate Details, a Score Summary (stat tiles + status-colored breakdown bar), Section-wise Breakdown table, and a searchable/filterable Question-wise Detail table with CSV export and print. No backend calls.
 - **My Files** (`client/src/pages/Dashboard.jsx`) – Drive-style workspace with shared feature sidebar, breadcrumb hierarchy, Root and Uncategorized at top level, immediate child folders, global search, and a Name/Owner/Date/Size table. Recent, Bookmarks, and Trash are URL-backed views; Recent uses upload time, bookmarks retain saved order and load in API-sized batches, and Trash provides restore/purge/empty actions.
-- **Manage & Upload** (`client/src/pages/Manage.jsx`) – Detailed storage card; upload form (dropzone or Drive-link mode); editable nested folder browser; notes grid/list with sort, view mode, pagination; bulk-select mode (move/delete/visibility). Trash is a separate Dashboard view.
+- **Upload dialog** (`client/src/components/UploadNoteModal.jsx`) – File (dropzone) or Drive-link mode, title, folder, visibility, description. Folder dialogs live in `FolderDialogs.jsx`; folder API calls in `hooks/useFolderActions.js`.
 - **EditNote** – Title, description, folder, visibility, and either replace the file or switch to/from a Drive link; Save/Cancel/Delete.
 - **FullScreenPdfView / PublicNoteView / AdminNoteView** – Full-screen `SecureNoteViewer` with zoom, no context menu/drag; pages render lazily via `IntersectionObserver`.
 - **PublicProfile** – Blue-gradient profile-info panel with avatar/initials, bio, social links and badges; shared sidebar; read-only folder table with Root/Uncategorized, breadcrumbs, local global search, Name/Size/Time sorting and bookmark stars. `folderId` and `view=all` preserve browsing. No grid/list toggle or personal management actions.
@@ -124,9 +124,10 @@ All routes are defined in `client/src/App.jsx`. Protected routes use `ProtectedR
 
 ## Linking and navigation
 
-- **Layout header (main site):** Brand → `/`; Score Calculator is public. Signed-in users also see My Files, Public profile, an avatar/initials-only Edit Profile button, theme toggle and Sign Out. Guests see theme, Sign In and Sign Up. Community is linked through workspace sidebars and the footer, not the top navbar.
-- **Layout footer:** Quick links to Community, Score Calculator, My Files (signed in) / Sign In (guest), Public profile; placeholder links for Privacy Policy, Terms of Service, Help Center.
-- **Cross-page flows:** Community → note row → `SecureNoteModal` (in place, no route change) or → author's `/profile/:userId`; Manage → NoteCard "View" → `/notes/:id/view`, "Edit" → `/notes/:id/edit`; EditNote Cancel/Save/Delete → `/manage`; Admin Dashboard → pending contribution review inline; Admin Users → user detail → note view → back to user.
+- **Layout header (main site):** Brand (notebook-pen logo) → `/`. Signed-in users see My Files, Community, Score Calculator, an **Upload** button (`/dashboard?upload=1`, keeping the open folder) and an account menu (`AccountMenu`: Edit profile, My profile, Help, Dark mode, Sign out). Below the `lg` breakpoint the collapsed menu lists those items directly. Guests see Community, Score Calculator, theme, Sign In and Sign Up.
+- **Phone tab bar (≤767px):** `MobileTabBar` is fixed to the bottom. Signed in: My Files, Community, Upload, Account (the account menu as a sheet). Guests: Home, Community, Score Calc, Sign in. Page content, toasts, the bulk-action bar and the scroll-to-top button sit above it.
+- **Layout footer:** Quick links to Community, Score Calculator, My Files and My profile (signed in) / Sign In (guest); Help, Privacy Policy and Terms of Use.
+- **Cross-page flows:** Community → note row → `SecureNoteModal` (in place, no route change) or → author's `/profile/:userId`; My Files → note row → `/notes/:id/view`, pencil → `/notes/:id/edit`; EditNote Cancel/Save/Delete → the note's folder in My Files; Admin Dashboard → pending contribution review inline; Admin Users → user detail → note view → back to user.
 
 ---
 
@@ -241,7 +242,7 @@ For detailed instructions on deploying the server (Vercel/Railway/Render) and cl
 
 ### Notes & folders
 
-- **List notes:** `GET /api/notes?page=1&limit=10&folderIds=...&search=...&sort=uploaded` (auth). Only returns non-trashed notes. `sort=uploaded` orders by `createdAt` descending with a stable ID tie-breaker; requests without it retain the default updated-time sort.
+- **List notes:** `GET /api/notes?page=1&limit=10&folderIds=...&search=...&sort=modified` (auth). Only returns non-trashed notes, with `communitySpaceId` populated to `{ _id, name }`. `sort` is `modified` (default, `updatedAt` newest first), `uploaded` (`createdAt` newest first), `name` (title A–Z, case-insensitive) or `size` (largest first); each has a stable ID tie-breaker and unknown values fall back to `modified`.
 - **Upload:** `POST /api/notes` (multipart: `file`, or `driveLink` instead of a file, + `title, description, folderId, isPublic`). Enforces the per-user storage quota on file uploads (not on Drive links).
 - **Edit / replace file / switch to a Drive link:** `PUT /api/notes/:id`.
 - **Soft-delete / Trash:** `DELETE /api/notes/:id` moves a note to trash (`deletedAt` set); `GET /api/notes/trash/list`, `PUT /api/notes/trash/restore/:id`, `DELETE /api/notes/trash/purge/:id`, `POST /api/notes/trash/empty`. Trash auto-purges anything older than 30 days on next `trash/list` fetch. **Note:** `POST /api/notes/bulk-delete` (used by Manage's bulk actions) hard-deletes directly and bypasses trash — this is an intentional shortcut in the current implementation, not a bug to "fix" without checking with whoever relies on that bulk behavior.
@@ -260,6 +261,7 @@ Folder assignment and movement validate owner access; self/descendant moves and 
 
 - **Browse:** `GET /api/community-spaces` returns lightweight space and topic counts, `membersCount`, and viewer-specific `isJoined` when authenticated. It does not return notes or member IDs.
 - **Topic feed:** `GET /api/community-spaces/:spaceId/notes?topic=General&page=1&limit=20` returns at most 50 approved active notes, stable newest-first pagination, and author details. `GET /api/community-spaces/notes/:noteId` resolves direct note links.
+- **Search:** `GET /api/community-spaces/search?q=deadlock&spaceId=&page=1&limit=20` searches approved active notes by title or description (case-insensitive, regex characters treated as plain text), across all spaces or one.
 - **Join/leave:** `POST /api/community-spaces/:id/toggle-join` (auth).
 - **Contribute / remove a note:** `PUT /api/notes/:id/contribute` sets `communitySpaceId`/`communityTopic` and `status: 'pending'` without changing the owner's public setting. Community review controls Community visibility; an existing `isPublic` or admin `listedOnExplore` grant remains independent. `PUT /api/notes/:id/uncontribute` unlinks the note and sets `status: 'approved'` while preserving those grants.
 - **Comments (retained API, no viewer UI):** `GET /api/community-spaces/notes/:noteId/comments?limit=30&before=<cursor>` returns chronological cursor pages; `POST` adds a comment and `DELETE /api/community-spaces/comments/:id` deletes an own comment or any comment for admins.
@@ -289,7 +291,7 @@ See the full endpoint list in [API reference](#api-reference) — admin now cove
 ### File upload limit (10 MB)
 
 - **Server:** `server/middleware/uploadMiddleware.js` – Multer `limits.fileSize = 10 * 1024 * 1024`.
-- **Client:** `client/src/pages/Manage.jsx` – `MAX_FILE_SIZE = 10 * 1024 * 1024`.
+- **Client:** `client/src/utils/uploadFile.js` – `MAX_FILE_SIZE = 10 * 1024 * 1024`.
 - Google Drive link uploads are not subject to this limit (the file lives on Drive, not Cloudinary).
 
 ---
@@ -323,19 +325,20 @@ Notes Handling/
 │   │   └── pdf.worker.min.mjs   # PDF.js worker (same-origin)
 │   ├── src/
 │   │   ├── api/            # API client (fetch + auth header, blob fetch w/ progress)
-│   │   ├── components/     # Layout, ProtectedRoute, AdminRoute, AdminLayout, ConfirmModal,
-│   │   │                   # ErrorBoundary, FolderList, FolderTreeSelect, NoteCard,
+│   │   ├── components/     # Layout, AccountMenu, MobileTabBar, ProtectedRoute, AdminRoute,
+│   │   │                   # AdminLayout, AppModal, ConfirmModal, ErrorBoundary, FolderList,
+│   │   │                   # FolderTreeSelect, FolderDialogs, UploadNoteModal, TableSkeleton,
 │   │   │                   # WorkspaceSidebar, MyFilesSidebar, DriveFileTable,
-│   │   │                   # SortBySelect, ViewModeToggle, SecureNoteViewer(Lazy)
-│   │   │   ├── community/  # CommunityIcon, ContributeModal, GateHomepageGrid,
-│   │   │   │               # GateHomepageSkeleton, GateCommunityDetail, GateNoteList (TSX),
-│   │   │   │               # SecureNoteModal
+│   │   │                   # SortBySelect, SecureNoteViewer(Lazy)
+│   │   │   ├── community/  # CommunityIcon, CommunityNoteSearch, ContributeModal,
+│   │   │   │               # GateHomepageGrid, GateHomepageSkeleton, GateCommunityDetail,
+│   │   │   │               # GateNoteList (TSX), SecureNoteModal
 │   │   │   ├── scoreCalculator/  # UploadPanel, CandidateDetails, ScoreSummary,
 │   │   │   │               # SectionBreakdownTable, QuestionDetailTable
 │   │   │   └── admin/      # AdminLayout
 │   │   ├── context/        # AuthContext, ToastContext
-│   │   ├── hooks/          # useBookmarks
-│   │   ├── pages/          # Community, ScoreCalculator, Dashboard, Manage, EditNote,
+│   │   ├── hooks/          # useBookmarks, useDarkMode, useFolderActions
+│   │   ├── pages/          # Home, Community, ScoreCalculator, Dashboard, EditNote,
 │   │   │                   # FullScreenPdfView, PublicProfile, PublicNoteView, SignIn, AdminLogin
 │   │   │   └── admin/       # AdminDashboard, AdminUsers, AdminUserDetail, AdminNoteView
 │   │   ├── styles/         # edura.css (theme)
@@ -418,7 +421,7 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 
 | Method & path | Auth | Notes |
 |---|---|---|
-| `GET /` | auth | `page, limit, folderId, folderIds, search`; optional `sort=uploaded` orders by upload time — non-trashed only |
+| `GET /` | auth | `page, limit, folderId, folderIds, search, sort` (`modified` default, `uploaded`, `name`, `size`) — non-trashed only |
 | `GET /storage` | auth | `{ usedBytes, limitBytes, unmeasuredCount }`; usage covers app-stored files, not external Drive links |
 | `GET /bookmarks` | auth | `?ids=` — at most 100 IDs per batch; owner-active-private or publicly accessible active notes; client restores saved order |
 | `GET /:id` / `GET /:id/file` | auth | Owned note; file streams from Cloudinary, Drive link, or disk |
@@ -444,6 +447,7 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 | Method & path | Auth | Notes |
 |---|---|---|
 | `GET /` | optional | Lightweight space/topic counts and viewer membership; no note bodies or member IDs |
+| `GET /search` | optional | `q` (2–100 chars, plain text, matches title or description), optional `spaceId`, `page`, `limit` (max 50); approved active notes newest first, with author and space name. 400 for a bad query, 404 for an unknown space |
 | `GET /:spaceId/notes` | optional | Paginated approved active topic notes (`topic`, `page`, `limit`) |
 | `GET /notes/:noteId` | optional | Approved active note detail for direct links |
 | `GET /top-contributors` | none | Top 4 by approved note count |
@@ -534,7 +538,7 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 1. **PDF viewer:** The worker must be served from your app. The client copies it to `public/pdf.worker.min.mjs` on install; do not remove that file or the postinstall script.
 2. **Admin:** Any account whose email matches `ADMIN_EMAIL` becomes admin automatically on sign-in (Google or email/password), not just Google.
 3. **Community visibility:** Notes only appear in a Community space's topic feed once `status: 'approved'` — new contributions start `'pending'` and need an admin to approve them via the Community admin console on `/admin/dashboard`.
-4. **Trash inconsistency:** `DELETE /api/notes/:id` soft-deletes (trash), but `POST /api/notes/bulk-delete` (used for Manage's bulk-delete) hard-deletes immediately, bypassing trash. This is current behavior, not a typo — confirm before "fixing" it.
+4. **Trash:** `DELETE /api/notes/:id` and `POST /api/notes/bulk-delete` both soft-delete (set `deletedAt`); My Files offers Undo, which calls `PUT /api/notes/trash/restore/:id` per note.
 5. **Upload limit:** 10 MB per file (client and server), enforced only for Cloudinary uploads — Google Drive link notes aren't subject to it.
 6. **CORS:** For production, set `CLIENT_ORIGIN` in `server/.env` to your frontend URL so the API only accepts requests from that origin.
 7. **Documentation:** [PROJECT.md](PROJECT.md) describes current architecture; [FRONTEND_DESIGN.md](FRONTEND_DESIGN.md) describes current UI. UX, UI-upgrade, Cloudinary-plan and upgrade-suggestion documents retain historical proposals with status notices.

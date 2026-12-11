@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { FolderPlus, Upload } from 'lucide-react';
 import Layout from '../components/Layout';
 import MyFilesSidebar from '../components/MyFilesSidebar';
 import DriveFileTable from '../components/DriveFileTable';
 import TableSkeleton from '../components/TableSkeleton';
+import SortBySelect from '../components/SortBySelect';
+import UploadNoteModal from '../components/UploadNoteModal';
+import { FolderMoveModal, NewFolderModal, NotesMoveModal } from '../components/FolderDialogs';
+import useFolderActions from '../hooks/useFolderActions';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { loadErrorMessage } from '../utils/loadError';
@@ -15,6 +20,12 @@ import { useSeo } from '../utils/seo';
 const PAGE_SIZES = [10, 20, 50, 100];
 const BOOKMARK_BATCH_SIZE = 100;
 const VALID_VIEWS = new Set(['all', 'recent', 'bookmarks', 'trash']);
+const SORT_CHOICES = [
+  { value: 'modified', label: 'Last modified' },
+  { value: 'uploaded', label: 'Date uploaded' },
+  { value: 'name', label: 'Name' },
+  { value: 'size', label: 'Size' },
+];
 
 function noteMatchesSearch(note, query) {
   if (!query) return true;
@@ -48,6 +59,15 @@ export default function Dashboard() {
   const [storageUnavailable, setStorageUnavailable] = useState(false);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [loadError, setLoadError] = useState('');
+  const [sort, setSort] = useState('modified');
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadFile, setUploadFile] = useState(null);
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [movingFolder, setMovingFolder] = useState(null);
+  const [selecting, setSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [moveNotesOpen, setMoveNotesOpen] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
   const loadSequence = useRef(0);
   const { bookmarkIds, bookmarkedIds, toggleBookmark } = useBookmarks(user?._id);
   const bookmarkKey = currentView === 'bookmarks' ? bookmarkIds.join(',') : '';
@@ -68,14 +88,42 @@ export default function Dashboard() {
     const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
     const search = searchQuery.trim();
     if (currentView === 'recent') params.set('sort', 'uploaded');
+    else if (sort !== 'modified') params.set('sort', sort);
     if (search && !['bookmarks', 'trash'].includes(currentView)) params.set('search', search);
     else if (currentView === 'files' && currentFolderId) params.set('folderId', currentFolderId);
     else if (!['all', 'recent'].includes(currentView) && !(currentView === 'files' && search)) return null;
     if (currentView === 'bookmarks' || currentView === 'trash') return null;
     return `/notes?${params.toString()}`;
-  }, [currentView, currentFolderId, searchQuery, page, pageSize]);
+  }, [currentView, currentFolderId, searchQuery, page, pageSize, sort]);
 
   const refreshData = useCallback(() => setRefreshVersion((value) => value + 1), []);
+
+  const openUpload = useCallback((file = null) => {
+    setUploadFile(file);
+    setUploadOpen(true);
+  }, []);
+
+  // /dashboard?upload=1 (top-bar Upload button, old /manage links) opens the upload dialog.
+  useEffect(() => {
+    if (searchParams.get('upload') !== '1') return;
+    openUpload();
+    const next = new URLSearchParams(searchParams);
+    next.delete('upload');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, openUpload]);
+
+  // A bulk action must only touch notes still on screen, so selection resets with the list.
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [notesUrl, refreshVersion]);
+
+  const openFolder = useCallback((folderId) => navigateView('files', folderId), [navigateView]);
+  const folderActions = useFolderActions({
+    folders,
+    currentFolderId: currentView === 'files' ? currentFolderId : null,
+    onChanged: refreshData,
+    onNavigate: openFolder,
+  });
 
   // Getting-started card: My Files root only, until dismissed or the first note exists.
   const isRootView = currentView === 'files' && !currentFolderId && !searchQuery.trim();
@@ -232,12 +280,6 @@ export default function Dashboard() {
             ? 'All Notes'
             : currentFolderPath.at(-1)?.name || 'My Files';
 
-  const managePath = currentView === 'files' && currentFolderId
-    ? `/manage?folderId=${encodeURIComponent(currentFolderId)}`
-    : currentView === 'all'
-      ? '/manage?view=all'
-      : '/manage';
-
   const breadcrumbViewLabel = currentView === 'recent'
     ? 'Recent'
     : currentView === 'bookmarks'
@@ -293,6 +335,94 @@ export default function Dashboard() {
     }
   };
 
+  const selectedList = [...selectedIds];
+  const canSelect = ['files', 'all', 'recent'].includes(currentView);
+  const selectMode = selecting && canSelect;
+  const ownNoteIds = notes
+    .filter((note) => !normalizeFolderId(note.userId) || normalizeFolderId(note.userId) === String(user?._id || ''))
+    .map((note) => String(note._id));
+  const allOnPageSelected = ownNoteIds.length > 0 && ownNoteIds.every((id) => selectedIds.has(id));
+
+  const toggleSelect = (id) => setSelectedIds((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+
+  const handleBulkMove = async (folderId) => {
+    try {
+      await api('/notes/bulk-move', { method: 'PUT', body: JSON.stringify({ noteIds: selectedList, folderId: folderId || null }) });
+      addToast(`${selectedList.length} note${selectedList.length === 1 ? '' : 's'} moved`, 'success');
+      refreshData();
+      return true;
+    } catch (error) {
+      addToast(error.message || 'Could not move notes', 'error');
+      return false;
+    }
+  };
+
+  const handleBulkVisibility = async (isPublic) => {
+    try {
+      await api('/notes/bulk-visibility', { method: 'PUT', body: JSON.stringify({ noteIds: selectedList, isPublic }) });
+      addToast(`${selectedList.length} note${selectedList.length === 1 ? '' : 's'} set to ${isPublic ? 'Public' : 'Private'}`, 'success');
+      refreshData();
+    } catch (error) {
+      addToast(error.message || 'Could not change visibility', 'error');
+    }
+  };
+
+  const handleBulkTrash = async () => {
+    const ids = selectedList;
+    try {
+      await api('/notes/bulk-delete', { method: 'POST', body: JSON.stringify({ noteIds: ids }) });
+      refreshData();
+      addToast(`Moved ${ids.length} note${ids.length === 1 ? '' : 's'} to Trash`, 'success', {
+        action: {
+          label: 'Undo',
+          onClick: async () => {
+            // shortcut: one restore request per note (max 100 per page), add a bulk-restore route if pages grow.
+            const results = await Promise.allSettled(ids.map((id) => api(`/notes/trash/restore/${id}`, { method: 'PUT' })));
+            const failed = results.filter((result) => result.status === 'rejected').length;
+            addToast(failed ? `${ids.length - failed} restored, ${failed} could not be restored` : 'Notes restored', failed ? 'error' : 'success');
+            refreshData();
+          },
+        },
+      });
+    } catch (error) {
+      addToast(error.message || 'Could not move notes to Trash', 'error');
+    }
+  };
+
+  // Drag a file onto My Files to upload it into the open folder.
+  const canDropUpload = currentView === 'files' || currentView === 'all';
+  const dropFolderName = currentView === 'files' && currentFolderId ? currentFolderPath.at(-1)?.name || 'this folder' : 'Uncategorized';
+  const isFileDrag = (event) => Array.from(event.dataTransfer?.types || []).includes('Files');
+  const dropHandlers = canDropUpload ? {
+    onDragOver: (event) => {
+      if (!isFileDrag(event)) return;
+      event.preventDefault();
+      setDropActive(true);
+    },
+    onDragLeave: (event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setDropActive(false);
+    },
+    onDrop: (event) => {
+      if (!isFileDrag(event)) return;
+      event.preventDefault();
+      setDropActive(false);
+      const files = event.dataTransfer.files;
+      // shortcut: single file per upload, add multi-file upload if users ask.
+      if (files.length > 1) {
+        addToast('Drop one file at a time', 'error');
+        return;
+      }
+      if (files[0]) openUpload(files[0]);
+    },
+  } : {};
+
+  const showSort = currentView === 'all' || (currentView === 'files' && (Boolean(currentFolderId) || Boolean(searchQuery.trim())));
+
   const totalPages = Math.max(1, Math.ceil(notesTotal / pageSize));
   useEffect(() => {
     if (page > totalPages) setPage(totalPages);
@@ -306,8 +436,7 @@ export default function Dashboard() {
       <div className="app-with-sidebar myfiles-layout">
         <MyFilesSidebar
           currentView={currentView}
-          currentFolderId={currentFolderId}
-          managePath={managePath}
+          onUpload={() => openUpload()}
           usedBytes={usedBytes}
           limitBytes={limitBytes}
           unmeasuredCount={unmeasuredCount}
@@ -319,7 +448,13 @@ export default function Dashboard() {
           }}
         />
 
-        <main className="categories-main myfiles-main">
+        <main className="categories-main myfiles-main" {...dropHandlers}>
+          {dropActive && (
+            <div className="myfiles-drop-overlay" aria-hidden="true">
+              <Upload size={28} />
+              <span>Drop to upload to {dropFolderName}</span>
+            </div>
+          )}
           <div className="drive-files-header">
             <nav className="drive-breadcrumbs" aria-label="File hierarchy">
               <button type="button" onClick={() => navigateView('files')} className="drive-breadcrumb-link">My Files</button>
@@ -359,6 +494,27 @@ export default function Dashboard() {
                 <button type="button" className="btn btn-edura" onClick={handleSearch}>Search</button>
               </div>
               <div className="drive-files-toolbar-actions">
+                {(currentView === 'files' || currentView === 'all' || currentView === 'recent') && (
+                  <button type="button" className="btn btn-sm btn-edura" onClick={() => openUpload()}>
+                    <Upload size={16} aria-hidden="true" /> Upload
+                  </button>
+                )}
+                {(currentView === 'files' || currentView === 'all') && (
+                  <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setNewFolderOpen(true)}>
+                    <FolderPlus size={16} aria-hidden="true" /> New folder
+                  </button>
+                )}
+                {showSort && <SortBySelect sortBy={sort} onSortByChange={(value) => { setSort(value); setPage(1); }} options={SORT_CHOICES} />}
+                {canSelect && notes.length > 0 && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${selectMode ? 'btn-edura' : 'btn-outline-secondary'}`}
+                    aria-pressed={selectMode}
+                    onClick={() => { setSelecting((value) => !value); setSelectedIds(new Set()); }}
+                  >
+                    {selectMode ? 'Done' : 'Select'}
+                  </button>
+                )}
                 {(currentView === 'files' || currentView === 'all') && (
                   <button
                     type="button"
@@ -384,8 +540,8 @@ export default function Dashboard() {
                 <button type="button" className="btn btn-sm btn-link welcome-card-dismiss" onClick={dismissWelcome}>Dismiss</button>
               </div>
               <ol className="welcome-steps">
-                <li><Link to={managePath}>Upload your first note</Link><span>A PDF, an image or a Google Drive link.</span></li>
-                <li><Link to={managePath}>Make a folder</Link><span>Group notes by subject or semester.</span></li>
+                <li><button type="button" className="welcome-step-action" onClick={() => openUpload()}>Upload your first note</button><span>A PDF, an image or a Google Drive link.</span></li>
+                <li><button type="button" className="welcome-step-action" onClick={() => setNewFolderOpen(true)}>Make a folder</button><span>Group notes by subject or semester.</span></li>
                 <li><Link to="/community">Join a Community space</Link><span>Find notes other students shared, and share yours.</span></li>
               </ol>
             </section>
@@ -406,16 +562,41 @@ export default function Dashboard() {
                 folderRows={matchingFolders}
                 notes={notes}
                 currentUserId={user?._id}
-                dateMode={currentView === 'recent' ? 'uploaded' : currentView === 'trash' ? 'deleted' : 'modified'}
+                dateMode={currentView === 'recent' || sort === 'uploaded' ? 'uploaded' : currentView === 'trash' ? 'deleted' : 'modified'}
                 showLocations={showLocations}
                 bookmarkedIds={bookmarkedIds}
                 onToggleBookmark={currentView === 'trash' ? undefined : toggleBookmark}
-                onOpenFolder={(folderId) => navigateView('files', folderId)}
+                onOpenFolder={openFolder}
+                onRenameFolder={folderActions.renameFolder}
+                onMoveFolder={setMovingFolder}
+                onDeleteFolder={folderActions.deleteFolder}
+                selectable={selectMode}
+                selectedIds={selectedIds}
+                onToggleSelect={toggleSelect}
                 onSoftDelete={currentView === 'trash' ? undefined : handleSoftDelete}
                 trashMode={currentView === 'trash'}
                 onRestore={handleRestore}
                 onPurge={handlePurge}
               />
+              {selectMode && (
+                <div className="bulk-bar" role="region" aria-label="Actions for selected notes">
+                  <label className="bulk-bar-all">
+                    <input
+                      type="checkbox"
+                      className="form-check-input"
+                      checked={allOnPageSelected}
+                      onChange={() => setSelectedIds(allOnPageSelected ? new Set() : new Set(ownNoteIds))}
+                    />
+                    <span>{selectedIds.size ? `${selectedIds.size} selected` : 'Select all on this page'}</span>
+                  </label>
+                  <div className="bulk-bar-actions">
+                    <button type="button" className="btn btn-sm btn-outline-primary" disabled={!selectedIds.size} onClick={() => setMoveNotesOpen(true)}>Move</button>
+                    <button type="button" className="btn btn-sm btn-outline-secondary" disabled={!selectedIds.size} onClick={() => handleBulkVisibility(true)}>Make public</button>
+                    <button type="button" className="btn btn-sm btn-outline-secondary" disabled={!selectedIds.size} onClick={() => handleBulkVisibility(false)}>Make private</button>
+                    <button type="button" className="btn btn-sm btn-outline-danger" disabled={!selectedIds.size} onClick={handleBulkTrash}>Move to Trash</button>
+                  </div>
+                </div>
+              )}
               {notesTotal > 0 && (
                 <div className="drive-pagination">
                   <span className="small text-muted">Showing {from}–{to} of {notesTotal}</span>
@@ -442,14 +623,41 @@ export default function Dashboard() {
               ) : currentView === 'trash' ? (
                 <><p>Trash is empty.</p><span>Deleted notes stay here for up to 30 days.</span></>
               ) : currentFolderId ? (
-                <><p>This folder is empty.</p><span>Create a folder or upload a note.</span><Link to={managePath} className="btn btn-edura btn-sm mt-3">Upload</Link></>
+                <><p>This folder is empty.</p><span>Create a folder, upload a note, or drag a file here.</span><button type="button" className="btn btn-edura btn-sm mt-3" onClick={() => openUpload()}>Upload</button></>
               ) : (
-                <><p>Your Root and Uncategorized folders are ready.</p><span>Open either folder to browse its contents, or upload a note.</span><Link to={managePath} className="btn btn-edura btn-sm mt-3">Upload</Link></>
+                <><p>Your Root and Uncategorized folders are ready.</p><span>Open either folder to browse its contents, or upload a note.</span><button type="button" className="btn btn-edura btn-sm mt-3" onClick={() => openUpload()}>Upload</button></>
               )}
             </div>
           )}
         </main>
       </div>
+
+      <UploadNoteModal
+        open={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+        folders={folders}
+        initialFolderId={currentView === 'files' && currentFolderId ? currentFolderId : ''}
+        initialFile={uploadFile}
+        atStorageLimit={usedBytes != null && limitBytes != null && usedBytes >= limitBytes}
+        onUploaded={() => { setPage(1); refreshData(); }}
+      />
+      <NewFolderModal open={newFolderOpen} onClose={() => setNewFolderOpen(false)} onCreate={folderActions.createFolder} />
+      <FolderMoveModal
+        folders={folders}
+        folder={movingFolder}
+        onClose={() => setMovingFolder(null)}
+        onMove={folderActions.moveFolder}
+        rootFolderId={folderActions.rootFolderId}
+        uncategorizedFolderId={folderActions.uncategorizedFolderId}
+      />
+      <NotesMoveModal
+        open={moveNotesOpen}
+        count={selectedIds.size}
+        folders={folders}
+        uncategorizedFolderId={folderActions.uncategorizedFolderId}
+        onClose={() => setMoveNotesOpen(false)}
+        onMove={handleBulkMove}
+      />
     </Layout>
   );
 }

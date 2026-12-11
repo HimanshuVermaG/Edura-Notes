@@ -3,8 +3,14 @@ import { test } from 'node:test';
 import {
   communityFeedUrl,
   communityPageNumbers,
+  communitySearchUrl,
   updateCommunitySearchParams,
 } from '../src/utils/communityFeed.js';
+
+test('Community search URL trims the query and adds the space only when given', () => {
+  assert.equal(communitySearchUrl('  dead lock ', '', 2), '/community-spaces/search?q=dead+lock&page=2&limit=20');
+  assert.equal(communitySearchUrl('os', 'abc', 1, 10), '/community-spaces/search?q=os&page=1&limit=10&spaceId=abc');
+});
 
 test('Community URLs preserve space and use topic, page, and limit query values', () => {
   assert.equal(

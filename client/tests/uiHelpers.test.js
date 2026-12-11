@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadErrorMessage } from '../src/utils/loadError.js';
-import { manageInitialTab } from '../src/utils/manageTab.js';
+import { titleFromFileName, validateUploadFile } from '../src/utils/uploadFile.js';
 import { noteShareData } from '../src/utils/share.js';
 
 test('load errors explain 404s, network failures, and server messages', () => {
@@ -20,8 +20,10 @@ test('share data links to the public viewer for the note', () => {
   });
 });
 
-test('Manage opens on the notes pane for folder links and on upload otherwise', () => {
-  assert.equal(manageInitialTab(new URLSearchParams('folderId=f1')), 'notes');
-  assert.equal(manageInitialTab(new URLSearchParams('view=all')), 'notes');
-  assert.equal(manageInitialTab(new URLSearchParams('')), 'upload');
+test('upload checks size and type and prefills the title from the file name', () => {
+  assert.equal(validateUploadFile({ name: 'notes.pdf', size: 1024, type: 'application/pdf' }), null);
+  assert.equal(validateUploadFile({ name: 'big.pdf', size: 11 * 1024 * 1024, type: 'application/pdf' }), 'File must be 10 MB or smaller');
+  assert.equal(validateUploadFile({ name: 'run.exe', size: 10, type: 'application/x-msdownload' }), 'Only images (JPEG, PNG, GIF, WebP) and PDFs are allowed');
+  assert.equal(validateUploadFile(null), 'Please select a file');
+  assert.equal(titleFromFileName('Chapter 4.final.pdf'), 'Chapter 4.final');
 });

@@ -80,9 +80,12 @@ export default function EditNote() {
     }
   }, [folders, folderId]);
 
+  // Back to the note's folder in My Files.
+  const myFilesPath = folderId ? `/dashboard?folderId=${encodeURIComponent(folderId)}` : '/dashboard';
+
   const handleCancelClick = () => {
     if (isDirty && !window.confirm('Discard unsaved changes?')) return;
-    navigate('/manage');
+    navigate(myFilesPath);
   };
 
   const handleSubmit = async (e) => {
@@ -128,7 +131,7 @@ export default function EditNote() {
       // Bust the blob cache so the viewer re-downloads the updated file.
       // Keys must match the paths SecureNoteViewer caches under.
       await invalidateNoteFileCache(id);
-      navigate('/manage');
+      navigate(myFilesPath);
     } catch (err) {
       setError(err.message || 'Failed to update note');
     } finally {
@@ -142,7 +145,7 @@ export default function EditNote() {
       await api(`/notes/${id}`, { method: 'DELETE' });
       await invalidateNoteFileCache(id);
       setShowDeleteModal(false);
-      navigate('/manage');
+      navigate(myFilesPath);
     } catch (err) {
       setError(err.message || 'Failed to delete note');
     } finally {
@@ -166,7 +169,7 @@ export default function EditNote() {
     return (
       <Layout>
         <div className="alert alert-danger">{error}</div>
-        <Link to="/manage">Back to Manage</Link>
+        <Link to="/dashboard">Back to My Files</Link>
       </Layout>
     );
   }
@@ -174,7 +177,7 @@ export default function EditNote() {
   return (
     <Layout>
       <nav aria-label="Breadcrumb" className="edura-breadcrumb">
-        <a href="/manage" onClick={(e) => { e.preventDefault(); handleCancelClick(); }}>Manage</a>
+        <a href={myFilesPath} onClick={(e) => { e.preventDefault(); handleCancelClick(); }}>My Files</a>
         <span className="text-muted">/</span>
         <span className="breadcrumb-current">Edit note</span>
       </nav>

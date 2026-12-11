@@ -74,9 +74,11 @@ async function initializeUserFolderStructure(userId) {
       },
       { $set: { parentId: rootFolder._id } },
     ),
+    // System filing, not a user edit: keep each note's "modified" date.
     Note.updateMany(
       { userId, folderId: null },
       { $set: { folderId: uncategorizedFolder._id } },
+      { timestamps: false },
     ),
   ]);
 

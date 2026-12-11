@@ -14,7 +14,7 @@ function ArrowUpDownIcon() {
   );
 }
 
-export default function SortBySelect({ sortBy, onSortByChange }) {
+export default function SortBySelect({ sortBy, onSortByChange, options = SORT_OPTIONS }) {
   return (
     <div className="sort-by-pill-wrap">
       <span className="sort-by-icon" aria-hidden>
@@ -29,7 +29,7 @@ export default function SortBySelect({ sortBy, onSortByChange }) {
         onChange={(e) => onSortByChange(e.target.value)}
         aria-label="Sort notes by"
       >
-        {SORT_OPTIONS.map((opt) => (
+        {options.map((opt) => (
           <option key={opt.value} value={opt.value}>
             {opt.label}
           </option>

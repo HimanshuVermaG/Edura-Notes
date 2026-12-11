@@ -19,7 +19,7 @@ Current implementation reference. Start with [README](README.md) for setup, rout
 | `client/src/context/` | Authentication and toast state |
 | `client/src/components/` | Layout, workspace/sidebar variants, file table, folder picker, profile editor, viewer and admin UI |
 | `client/src/components/community/` | Space discovery/detail tables, topic navigation, contribution modal and secure note modal |
-| `client/src/pages/` | Dashboard, Manage, Community, PublicProfile, viewers, sign-in, score calculator and admin pages |
+| `client/src/pages/` | Home, Dashboard (My Files), Community, PublicProfile, viewers, sign-in, score calculator and admin pages |
 | `client/src/hooks/useBookmarks.js` | Per-user browser-local bookmarks and synchronization |
 | `client/src/utils/` | Folder trees, public-profile display model, sorting, storage formatting, bookmarks, Community URL helpers, SEO and score calculator |
 | `client/src/styles/edura.css` | Shared theme and page styling |

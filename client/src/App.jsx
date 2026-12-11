@@ -1,4 +1,4 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
 import ProtectedRoute from './components/ProtectedRoute';
 import AdminRoute from './components/AdminRoute';
 import { useAuth } from './context/AuthContext';
@@ -6,7 +6,6 @@ import Community from './pages/Community';
 import ScoreCalculator from './pages/ScoreCalculator';
 import Dashboard from './pages/Dashboard';
 import AdminLogin from './pages/AdminLogin';
-import Manage from './pages/Manage';
 import EditNote from './pages/EditNote';
 import FullScreenPdfView from './pages/FullScreenPdfView';
 import PublicProfile from './pages/PublicProfile';
@@ -19,6 +18,16 @@ import SignIn from './pages/SignIn';
 import Home from './pages/Home';
 import NotFound from './pages/NotFound';
 import { Help, Privacy, Terms } from './pages/InfoPages';
+
+// Manage was merged into My Files; keep old links and bookmarks working.
+function ManageRedirect() {
+  const [params] = useSearchParams();
+  const next = new URLSearchParams();
+  if (params.get('folderId')) next.set('folderId', params.get('folderId'));
+  else if (params.get('view') === 'all') next.set('view', 'all');
+  else next.set('upload', '1');
+  return <Navigate to={`/dashboard?${next.toString()}`} replace />;
+}
 
 function DashboardRedirect() {
   const { isAuthenticated } = useAuth();
@@ -55,15 +64,8 @@ export default function App() {
           </ProtectedRoute>
         }
       />
-      <Route
-        path="/manage"
-        element={
-          <ProtectedRoute>
-            <Manage />
-          </ProtectedRoute>
-        }
-      />
-      <Route path="/notes/new" element={<Navigate to="/manage" replace />} />
+      <Route path="/manage" element={<ManageRedirect />} />
+      <Route path="/notes/new" element={<Navigate to="/dashboard?upload=1" replace />} />
       <Route
         path="/notes/:id/view"
         element={

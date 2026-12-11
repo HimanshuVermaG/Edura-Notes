@@ -11,8 +11,7 @@ const links = [
 
 export default function MyFilesSidebar({
   currentView = 'files',
-  currentFolderId = null,
-  managePath = '/manage',
+  onUpload,
   usedBytes = null,
   limitBytes = null,
   unmeasuredCount = 0,
@@ -57,14 +56,10 @@ export default function MyFilesSidebar({
           )}
         </section>
 
-        <Link
-          to={managePath || (currentFolderId ? `/manage?folderId=${encodeURIComponent(currentFolderId)}` : '/manage')}
-          className={`myfiles-upload-link ${currentView === 'manage' ? 'selected' : ''}`}
-          aria-current={currentView === 'manage' ? 'page' : undefined}
-        >
+        <button type="button" className="myfiles-upload-link" onClick={onUpload}>
           <Upload size={18} strokeWidth={2} aria-hidden="true" />
           <span>Upload</span>
-        </Link>
+        </button>
       </>
     )}>
       <nav className="workspace-sidebar-nav workspace-sidebar-feature-nav myfiles-sidebar-nav" aria-label="My Files views">

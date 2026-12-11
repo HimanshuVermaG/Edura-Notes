@@ -121,7 +121,7 @@ export default function ContributeModal({ isOpen, onClose, selectedSubject, onCo
 
                 <form onSubmit={handleSubmit}>
                   <div className="mb-3">
-                    <label className="form-label small fw-bold" style={{ color: 'var(--edura-text)' }}>Select Note from Manage Space *</label>
+                    <label className="form-label small fw-bold" style={{ color: 'var(--edura-text)' }}>Select a note from My Files *</label>
                     <select
                       className="form-select border"
                       style={{ background: 'var(--edura-bg)', color: 'var(--edura-text)' }}
@@ -141,7 +141,7 @@ export default function ContributeModal({ isOpen, onClose, selectedSubject, onCo
                     </select>
                     {!loadingNotes && userNotes.filter(n => !n.communitySpaceId).length === 0 && (
                       <div className="form-text text-danger small mt-1">
-                        You don't have any un-contributed notes. Please upload a file in the Manage page first.
+                        You don't have any notes that aren't already in Community. Upload one in My Files first.
                       </div>
                     )}
                   </div>

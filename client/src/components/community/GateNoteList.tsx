@@ -17,6 +17,9 @@ interface GateNoteListProps {
   onPageChange: (page: number) => void;
   loading: boolean;
   error: string;
+  showSpace?: boolean;
+  emptyTitle?: string;
+  emptyText?: string;
 }
 
 function formatDate(value: string | Date | undefined) {
@@ -38,6 +41,9 @@ export default function GateNoteList({
   onPageChange,
   loading,
   error,
+  showSpace = false,
+  emptyTitle = 'No approved notes in this topic yet',
+  emptyText = 'Check another topic or contribute a note to get the conversation started.',
 }: GateNoteListProps) {
   const [removingIds, setRemovingIds] = useState<string[]>([]);
   const bookmarkSet = useMemo(() => new Set(bookmarks), [bookmarks]);
@@ -72,8 +78,8 @@ export default function GateNoteList({
       )}
       {!loading && !error && notes.length === 0 && (
         <div className="drive-empty-state community-empty-state">
-          <p>No approved notes in this topic yet</p>
-          <span>Check another topic or contribute a note to get the conversation started.</span>
+          <p>{emptyTitle}</p>
+          <span>{emptyText}</span>
         </div>
       )}
       {!loading && notes.length > 0 && (
@@ -103,6 +109,9 @@ export default function GateNoteList({
                         <span className="drive-file-name-copy">
                           <span className="drive-file-name">{title}</span>
                           <small>{note.description || 'No description provided.'}</small>
+                          {showSpace && note.communitySpaceId?.name && (
+                            <small className="drive-file-location">{[note.communitySpaceId.name, note.communityTopic].filter(Boolean).join(' › ')}</small>
+                          )}
                         </span>
                       </button>
                     </td>
