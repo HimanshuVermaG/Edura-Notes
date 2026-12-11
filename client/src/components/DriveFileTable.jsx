@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { getFolderPath, normalizeFolderId } from '../utils/folderTree';
 import { formatBytes } from '../utils/storage';
 import { contributionStatus } from '../utils/noteStatus';
+import { openIntentProps, shouldPrefetch } from '../utils/notePrefetch';
+import { offlineFileUrl } from '../utils/offlineNotes';
 
 function formatDate(value) {
   if (!value) return '—';
@@ -131,7 +133,12 @@ export default function DriveFileTable({
                         aria-label={`Select ${title}`}
                       />
                     )}
-                    <Link to={target} className="drive-file-name-button" title={`Open ${title}`}>
+                    <Link
+                      to={target}
+                      className="drive-file-name-button"
+                      title={`Open ${title}`}
+                      {...(shouldPrefetch(note) ? openIntentProps(offlineFileUrl(note, currentUserId)) : {})}
+                    >
                       <FileText size={20} strokeWidth={1.8} aria-hidden="true" />
                       <span className="drive-file-name-copy">
                         <span className="drive-file-name">{title}</span>

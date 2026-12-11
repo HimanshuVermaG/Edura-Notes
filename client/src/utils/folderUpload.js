@@ -45,3 +45,16 @@ export async function readDroppedFiles(dataTransfer) {
   for (const entry of entries) await walk(entry, '');
   return found;
 }
+
+// Files from a GET /notes/drive-info folder reply -> upload dialog entries.
+// Files that can't be imported keep the server's reason as their error.
+export function driveEntries(files = []) {
+  return files.map((item, index) => ({
+    key: `drive-${index}-${item.id}`,
+    name: item.name,
+    size: item.size,
+    path: item.path,
+    driveLink: item.link,
+    error: item.supported ? null : item.reason,
+  }));
+}

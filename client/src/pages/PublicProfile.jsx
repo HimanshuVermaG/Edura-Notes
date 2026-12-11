@@ -11,6 +11,7 @@ import { api } from '../api/client';
 import { useSeo } from '../utils/seo';
 import { formatBytes } from '../utils/storage';
 import { getFolderPath } from '../utils/folderTree';
+import { openIntentProps, shouldPrefetch } from '../utils/notePrefetch';
 import { buildPublicProfileFiles, selectPublicProfileFiles } from '../utils/publicProfileFiles';
 
 function dateLabel(value) {
@@ -117,9 +118,10 @@ function ProfileWorkspace({ userId }) {
                     const title = note.title || note.originalName || 'Untitled note';
                     const saved = bookmarkedIds.has(String(note._id));
                     const target = `/view/note/${note._id}`;
+                    const openIntent = shouldPrefetch(note) ? openIntentProps(`/public/notes/${note._id}/file`) : {};
                     const location = getFolderPath(model.folders, note.folderId).map((folder) => folder.name).join(' / ');
                     const community = [note.communitySpaceId?.name, note.communityTopic].filter(Boolean).join(' / ');
-                    return <tr key={`note-${note._id}`} className="drive-file-row"><td><Link className="drive-file-name-button" to={target}><FileText size={20} aria-hidden="true" /><span className="drive-file-name-copy"><span className="drive-file-name">{title}</span>{note.description && <small title={note.description}>{note.description}</small>}{community && <small>{community}</small>}{files.showPaths && <small className="drive-file-location">{location}</small>}</span></Link></td><td>{owner.name}</td><td>{dateLabel(note.updatedAt || note.createdAt)}</td><td>{Number.isFinite(note.size) ? formatBytes(note.size) : '—'}</td><td><div className="drive-file-actions"><button type="button" className={`drive-file-action ${saved ? 'bookmarked' : ''}`} aria-label={`${saved ? 'Remove bookmark from' : 'Bookmark'} ${title}`} aria-pressed={saved} onClick={() => toggleBookmark(String(note._id))}><Star size={18} fill={saved ? 'currentColor' : 'none'} aria-hidden="true" /></button><Link className="public-profile-open" to={target} aria-label={`Open ${title}`}>Open</Link></div></td></tr>;
+                    return <tr key={`note-${note._id}`} className="drive-file-row"><td><Link className="drive-file-name-button" to={target} {...openIntent}><FileText size={20} aria-hidden="true" /><span className="drive-file-name-copy"><span className="drive-file-name">{title}</span>{note.description && <small title={note.description}>{note.description}</small>}{community && <small>{community}</small>}{files.showPaths && <small className="drive-file-location">{location}</small>}</span></Link></td><td>{owner.name}</td><td>{dateLabel(note.updatedAt || note.createdAt)}</td><td>{Number.isFinite(note.size) ? formatBytes(note.size) : '—'}</td><td><div className="drive-file-actions"><button type="button" className={`drive-file-action ${saved ? 'bookmarked' : ''}`} aria-label={`${saved ? 'Remove bookmark from' : 'Bookmark'} ${title}`} aria-pressed={saved} onClick={() => toggleBookmark(String(note._id))}><Star size={18} fill={saved ? 'currentColor' : 'none'} aria-hidden="true" /></button><Link className="public-profile-open" to={target} aria-label={`Open ${title}`} {...openIntent}>Open</Link></div></td></tr>;
                   })}
                 </tbody>
               </table>

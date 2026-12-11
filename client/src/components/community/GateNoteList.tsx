@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, FileText, Loader2, Star, Trash2 } from 'luci
 import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
 import { communityPageNumbers } from '../../utils/communityFeed';
+import { openIntentProps, shouldPrefetch } from '../../utils/notePrefetch';
 import TableSkeleton from '../TableSkeleton';
 
 interface GateNoteListProps {
@@ -101,10 +102,11 @@ export default function GateNoteList({
                 const isOwner = Boolean(currentUser && authorId && String(authorId) === String(currentUser._id));
                 const title = note.title || note.originalName || 'Untitled note';
                 const isBookmarked = bookmarkSet.has(noteId);
+                const openIntent = shouldPrefetch(note) ? openIntentProps(`/public/notes/${noteId}/file`) : {};
                 return (
                   <tr key={noteId} className="drive-file-row community-note-row">
                     <td>
-                      <button type="button" className="drive-file-name-button community-note-name" title={title} onClick={() => handleSelectNote(note)}>
+                      <button type="button" className="drive-file-name-button community-note-name" title={title} onClick={() => handleSelectNote(note)} {...openIntent}>
                         <FileText size={20} strokeWidth={1.8} aria-hidden="true" />
                         <span className="drive-file-name-copy">
                           <span className="drive-file-name">{title}</span>
@@ -134,7 +136,7 @@ export default function GateNoteList({
                             {removingIds.includes(noteId) ? <Loader2 size={16} className="spinner-border spinner-border-sm" aria-hidden="true" /> : <Trash2 size={17} aria-hidden="true" />}
                           </button>
                         )}
-                        <button type="button" className="community-note-open" onClick={() => handleSelectNote(note)}>Open</button>
+                        <button type="button" className="community-note-open" onClick={() => handleSelectNote(note)} {...openIntent}>Open</button>
                       </div>
                     </td>
                   </tr>

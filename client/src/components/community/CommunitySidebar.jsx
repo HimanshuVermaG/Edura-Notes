@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { ArrowLeft, Compass, Hash, LayoutGrid, Users } from 'lucide-react';
 import WorkspaceSidebar from '../WorkspaceSidebar';
 
@@ -25,7 +25,7 @@ export default function CommunitySidebar({
   }, [spaces]);
 
   return (
-    <WorkspaceSidebar className="community-sidebar" ariaLabel="My Files and Community navigation">
+    <WorkspaceSidebar className="community-sidebar" ariaLabel="Community navigation">
       {mode === 'browse' ? (
         <>
           <h2 className="workspace-sidebar-heading">Spaces</h2>

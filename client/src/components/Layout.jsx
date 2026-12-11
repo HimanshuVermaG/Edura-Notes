@@ -113,12 +113,13 @@ export default function Layout({ children }) {
             <ul className="navbar-nav ms-auto align-items-lg-center gap-2">
               {isAuthenticated ? (
                 <>
-                  <li className="nav-item">
+                  {/* Below lg the bottom tab bar has My Files, Community and Upload, so the collapsed menu skips them. */}
+                  <li className="nav-item d-none d-lg-block">
                     <NavLink className="nav-link" to="/dashboard">
                       My Files
                     </NavLink>
                   </li>
-                  <li className="nav-item">
+                  <li className="nav-item d-none d-lg-block">
                     <NavLink className="nav-link" to="/community">
                       Community
                     </NavLink>
@@ -128,7 +129,7 @@ export default function Layout({ children }) {
                       Score Calculator
                     </NavLink>
                   </li>
-                  {/* Below lg the collapsed menu lists everything; at lg the account items live in AccountMenu. */}
+                  {/* Below lg the collapsed menu lists the account items; at lg they live in AccountMenu. */}
                   {user?._id && (
                     <li className="nav-item d-lg-none">
                       <NavLink className="nav-link" to={`/profile/${user._id}`}>My profile</NavLink>
@@ -140,7 +141,7 @@ export default function Layout({ children }) {
                   <li className="nav-item d-lg-none">
                     <NavLink className="nav-link" to="/help">Help</NavLink>
                   </li>
-                  <li className="nav-item py-2 py-lg-0">
+                  <li className="nav-item d-none d-lg-block">
                     <Link className="btn btn-edura btn-sm w-100 d-inline-flex align-items-center justify-content-center gap-1" to={uploadPath}>
                       <Upload size={16} aria-hidden="true" /> Upload
                     </Link>
@@ -154,12 +155,13 @@ export default function Layout({ children }) {
                 </>
               ) : (
                 <>
-                  <li className="nav-item">
+                  {/* Below lg the bottom tab bar has Community, Score Calc and Sign in. */}
+                  <li className="nav-item d-none d-lg-block">
                     <NavLink className="nav-link" to="/community">
                       Community
                     </NavLink>
                   </li>
-                  <li className="nav-item">
+                  <li className="nav-item d-none d-lg-block">
                     <NavLink className="nav-link" to="/score-calculator">
                       Score Calculator
                     </NavLink>
@@ -175,7 +177,7 @@ export default function Layout({ children }) {
                       {dark ? <SunIcon /> : <MoonIcon />}
                     </button>
                   </li>
-                  <li className="nav-item py-2 py-lg-0">
+                  <li className="nav-item d-none d-lg-block">
                     <Link className="btn btn-edura btn-sm w-100" to="/signin">
                       Sign In
                     </Link>

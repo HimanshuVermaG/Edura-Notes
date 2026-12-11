@@ -1,13 +1,21 @@
 import { useRef, useCallback, useState, useEffect } from 'react';
 import { Document, Page, pdfjs } from 'react-pdf';
-import { api, apiGetBlob, apiGetBlobWithProgress } from '../api/client';
+import { apiGetBlobWithProgress } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
-import 'react-pdf/dist/Page/TextLayer.css';
 
 // Worker served from public/ so it loads from same origin (avoids dynamic import/CDN failures)
 const base = typeof import.meta.env?.BASE_URL === 'string' ? import.meta.env.BASE_URL : '/';
 pdfjs.GlobalWorkerOptions.workerSrc = `${base}pdf.worker.min.mjs`;
+// Start the worker as soon as this code loads (on hover, or when the viewer opens), in parallel
+// with the file download instead of after it. pdf.js reuses this one worker for every document.
+if (typeof Worker !== 'undefined') {
+  pdfjs.GlobalWorkerOptions.workerPort = new Worker(pdfjs.GlobalWorkerOptions.workerSrc, { type: 'module' });
+}
+
+// Defense-in-depth against malicious PDFs: no eval-compiled fonts (pdf.js 5.4 already has the
+// CVE-2024-4367 fix). Module-level so the object stays stable; react-pdf reloads on a new one.
+const PDF_OPTIONS = { isEvalSupported: false };
 
 function inferMimeType(fileName) {
   if (!fileName) return 'application/pdf';
@@ -277,6 +285,10 @@ export default function SecureNoteViewer({ noteId, publicNoteId, adminNoteId, pd
       <div className="secure-note-pdf-container" style={pdfContainerStyle}>
         <Document
           file={url}
+          options={PDF_OPTIONS}
+          // Links inside a PDF open in a new tab instead of leaving the viewer.
+          externalLinkTarget="_blank"
+          externalLinkRel="noopener noreferrer nofollow"
           onLoadSuccess={onDocumentLoadSuccess}
           onLoadError={onDocumentLoadError}
           loading={

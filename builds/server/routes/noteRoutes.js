@@ -10,12 +10,13 @@ import { uploadPdf, getUploadPath } from '../middleware/uploadMiddleware.js';
 import cloudinary, { isCloudinaryConfigured } from '../lib/cloudinary.js';
 import { getResourceType, destroyCloudinaryAsset } from '../lib/cloudinaryNotes.js';
 import { getUnmeasuredStoredFileCount, getUsedStorageBytes } from '../lib/storageHelper.js';
-import { fetchDriveStream, extractDriveFileId, driveErrorResponse } from '../lib/driveHelper.js';
-import { sanitizeFilenameForHeader } from '../lib/http.js';
+import { fetchDriveStream, extractDriveFileId, driveErrorResponse, inspectDriveLink, resolveDriveFileLink } from '../lib/driveHelper.js';
+import { setNoteFileHeaders } from '../lib/http.js';
 import { ensureUserFolderStructure } from '../lib/userFolderStructure.js';
 import {
   activeNoteFilter,
   ownerOrPublicNoteFilter,
+  toPublicNote,
 } from '../lib/noteVisibility.js';
 import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
 
@@ -145,18 +146,14 @@ router.get('/bookmarks', async (req, res) => {
     const notes = await Note.find(ownerOrPublicNoteFilter(req.user._id, { _id: { $in: ids } }))
       .populate('userId', 'name')
       .lean();
-    res.json(notes);
+    // Other people's public notes never reveal where their file lives.
+    const mine = (note) => String(note.userId?._id || note.userId) === String(req.user._id);
+    res.json(notes.map((note) => (mine(note) ? note : toPublicNote(note))));
   } catch (err) {
     res.status(500).json({ message: err.message || 'Failed to fetch bookmarks' });
   }
 });
 
-function getMimeType(note) {
-  if (note.mimeType) return note.mimeType;
-  const ext = (note.fileName || '').toLowerCase().replace(/.*\./, '');
-  const mime = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp' };
-  return mime[ext] || 'application/octet-stream';
-}
 
 router.get('/:id/file', async (req, res) => {
   try {
@@ -169,14 +166,8 @@ router.get('/:id/file', async (req, res) => {
       
       try {
         const fetchResponse = await fetchDriveStream(fileId);
-        const contentType = fetchResponse.headers.get('content-type') || note.mimeType || 'application/pdf';
         const contentLength = fetchResponse.headers.get('content-length');
-        const dispName = note.originalName || 'drive_file';
-        
-        res.setHeader('Content-Type', contentType);
-        if (contentLength) res.setHeader('Content-Length', contentLength);
-        res.setHeader('Content-Disposition', 'inline; filename="' + sanitizeFilenameForHeader(dispName) + '"');
-        res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Type, Content-Disposition');
+        setNoteFileHeaders(res, note, { contentLength, fileName: note.originalName || 'drive_file' });
         
         return Readable.fromWeb(fetchResponse.body).pipe(res);
       } catch (err) {
@@ -190,14 +181,8 @@ router.get('/:id/file', async (req, res) => {
       try {
         const fetchRes = await fetch(note.fileUrl);
         if (!fetchRes.ok) throw new Error('Failed to fetch from cloud storage');
-        const contentType = fetchRes.headers.get('content-type') || note.mimeType || 'application/pdf';
         const contentLength = fetchRes.headers.get('content-length');
-        const dispName = note.originalName || note.fileName || 'file';
-        
-        res.setHeader('Content-Type', contentType);
-        if (contentLength) res.setHeader('Content-Length', contentLength);
-        res.setHeader('Content-Disposition', 'inline; filename="' + sanitizeFilenameForHeader(dispName) + '"');
-        res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Type, Content-Disposition');
+        setNoteFileHeaders(res, note, { contentLength, fileName: note.originalName || note.fileName || 'file' });
         
         return Readable.fromWeb(fetchRes.body).pipe(res);
       } catch (err) {
@@ -207,17 +192,22 @@ router.get('/:id/file', async (req, res) => {
     const filePath = getUploadPath(note.fileName);
     if (!fs.existsSync(filePath)) return res.status(404).json({ message: 'File not found' });
     const stat = fs.statSync(filePath);
-    const contentType = getMimeType(note);
-    const dispName = note.originalName || note.fileName || 'file';
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Length', stat.size);
-    res.setHeader('Content-Disposition', 'inline; filename="' + sanitizeFilenameForHeader(dispName) + '"');
-    res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Type, Content-Disposition');
+    setNoteFileHeaders(res, note, { contentLength: stat.size, fileName: note.originalName || note.fileName || 'file' });
     const stream = fs.createReadStream(filePath);
     stream.pipe(res);
   } catch (err) {
     console.error('File fetch error:', err);
     res.status(500).json({ message: err.message || 'Failed to get file' });
+  }
+});
+
+// GET /api/notes/drive-info?link= — what a pasted Drive link holds (a file, or a folder's files).
+router.get('/drive-info', async (req, res) => {
+  try {
+    res.json(await inspectDriveLink(req.query.link));
+  } catch (err) {
+    const { status, message } = driveErrorResponse(err);
+    res.status(status).json({ message });
   }
 });
 
@@ -296,8 +286,12 @@ router.post('/', uploadPdf.single('file'), async (req, res) => {
       mimeType = req.file.mimetype || 'application/pdf';
       size = uploadedBytes || null;
     } else {
-      if (!extractDriveFileId(driveLink)) return res.status(400).json({ message: 'Invalid Google Drive link format' });
-      originalName = 'Drive File';
+      try {
+        ({ originalName, mimeType, size } = await resolveDriveFileLink(driveLink));
+      } catch (err) {
+        const { status, message } = driveErrorResponse(err);
+        return res.status(status).json({ message });
+      }
     }
     
     const title = (req.body.title || (hasFile ? req.file.originalname : 'Drive Note')).trim() || 'Untitled';
@@ -498,8 +492,14 @@ router.put('/:id', uploadPdf.single('file'), async (req, res) => {
       note.mimeType = req.file.mimetype || note.mimeType || 'application/pdf';
       note.size = result.bytes || req.file.size || note.size || null;
     } else if (driveLink) {
-      if (!extractDriveFileId(driveLink)) return res.status(400).json({ message: 'Invalid Google Drive link format' });
-      
+      let drive;
+      try {
+        drive = await resolveDriveFileLink(driveLink);
+      } catch (err) {
+        const { status, message } = driveErrorResponse(err);
+        return res.status(status).json({ message });
+      }
+
       if (note.fileUrl && !note.driveLink) {
         try {
           await destroyCloudinaryAsset(note.fileName, getResourceType(note.mimeType));
@@ -514,9 +514,9 @@ router.put('/:id', uploadPdf.single('file'), async (req, res) => {
       note.driveLink = driveLink;
       note.fileName = null;
       note.fileUrl = null;
-      note.originalName = 'Drive File';
-      note.mimeType = 'application/pdf';
-      note.size = null;
+      note.originalName = drive.originalName;
+      note.mimeType = drive.mimeType;
+      note.size = drive.size;
     }
 
     await note.save();

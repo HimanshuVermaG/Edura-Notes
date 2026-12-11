@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import SecureNoteViewerLazy from '../SecureNoteViewerLazy';
 import useRecordView from '../../hooks/useRecordView';

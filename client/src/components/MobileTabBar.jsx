@@ -2,7 +2,7 @@ import { Link, NavLink } from 'react-router-dom';
 import { Calculator, FolderOpen, House, LogIn, Plus, Users } from 'lucide-react';
 import AccountMenu from './AccountMenu';
 
-// Bottom navigation on phones (CSS shows it at 767px and below).
+// Bottom navigation on phones and tablets (CSS shows it below 992px, where the navbar collapses).
 export default function MobileTabBar({ isAuthenticated, uploadPath, accountMenuProps }) {
   const tab = ({ isActive }) => `mobile-tab${isActive ? ' active' : ''}`;
   return (

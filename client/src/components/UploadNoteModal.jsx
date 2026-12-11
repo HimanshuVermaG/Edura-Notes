@@ -5,9 +5,9 @@ import FolderTreeSelect from './FolderTreeSelect';
 import { api, apiForm } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { useUploads } from '../context/UploadsContext';
-import { isValidDriveLink } from '../utils/driveLink';
+import { isDriveFolderLink, isValidDriveLink } from '../utils/driveLink';
 import { formatBytes } from '../utils/storage';
-import { dirOf, planFolderTree, readDroppedFiles } from '../utils/folderUpload';
+import { dirOf, driveEntries, planFolderTree, readDroppedFiles } from '../utils/folderUpload';
 import { titleFromFileName, validateUploadFile } from '../utils/uploadFile';
 
 // shortcut: 100 files per batch, raise or chunk if users upload bigger folders.
@@ -18,7 +18,7 @@ let lastKey = 0;
 function toEntries(list) {
   return list
     .filter(({ file }) => !file.name.startsWith('.'))
-    .map(({ file, path }) => ({ key: `file-${++lastKey}`, file, path: path || file.name, error: validateUploadFile(file) }));
+    .map(({ file, path }) => ({ key: `file-${++lastKey}`, file, name: file.name, size: file.size, path: path || file.name, error: validateUploadFile(file) }));
 }
 
 const pickedFiles = (input) => Array.from(input.files || []).map((file) => ({ file, path: file.webkitRelativePath || file.name }));
@@ -48,13 +48,15 @@ export default function UploadNoteModal({
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [dragging, setDragging] = useState(false);
+  // What the pasted Drive link holds: idle, checking, file, folder, error or unavailable (no API key on the server).
+  const [linkCheck, setLinkCheck] = useState({ state: 'idle' });
   const folderInputRef = useRef(null);
 
   const chooseFiles = (list) => {
     const next = toEntries(list);
     setError(next.length > MAX_FILES ? `Upload at most ${MAX_FILES} files at a time. The first ${MAX_FILES} are listed.` : '');
     setEntries(next.slice(0, MAX_FILES));
-    setTitle(next.length === 1 ? titleFromFileName(next[0].file.name) : '');
+    setTitle(next.length === 1 ? titleFromFileName(next[0].name) : '');
   };
 
   // Fresh form each time the dialog opens, starting in the folder the user is in.
@@ -67,6 +69,7 @@ export default function UploadNoteModal({
     setIsPublic(false);
     setError('');
     setEntries([]);
+    setLinkCheck({ state: 'idle' });
     setFolderId(initialFolderId || uncategorizedFolderId);
     if (initialFiles.length) chooseFiles(initialFiles);
     // Only on open: later folder or file prop changes must not wipe what the user typed.
@@ -80,10 +83,52 @@ export default function UploadNoteModal({
     }
   }, [folders, folderId, uncategorizedFolderId]);
 
+  // Look inside a pasted Drive link once typing pauses: a folder lists its files, a file prefills the title.
+  useEffect(() => {
+    if (mode !== 'link') return undefined;
+    setEntries([]);
+    const link = driveLink.trim();
+    if (!isValidDriveLink(link)) {
+      setLinkCheck({ state: 'idle' });
+      return undefined;
+    }
+    setLinkCheck({ state: 'checking' });
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      api(`/notes/drive-info?link=${encodeURIComponent(link)}`, { signal: controller.signal })
+        .then((info) => {
+          if (info.kind === 'folder') {
+            setEntries(driveEntries(info.files));
+            setLinkCheck({ state: 'folder', name: info.name, truncated: info.truncated });
+          } else {
+            setLinkCheck({ state: 'file', file: info.file });
+            setTitle((current) => current || titleFromFileName(info.file.name));
+          }
+        })
+        .catch((err) => {
+          if (err.name === 'AbortError') return;
+          setLinkCheck({
+            state: err.status === 503 ? 'unavailable' : 'error',
+            message: err.status ? err.message : "Can't reach the server to check this link.",
+          });
+        });
+    }, 500);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [driveLink, mode]);
+
   const validEntries = entries.filter((entry) => !entry.error);
   const skippedCount = entries.length - validEntries.length;
   const single = entries.length === 1 && !entries[0].path.includes('/');
-  const totalBytes = validEntries.reduce((sum, entry) => sum + entry.file.size, 0);
+  const totalBytes = validEntries.reduce((sum, entry) => sum + (entry.file ? entry.size : 0), 0);
+  const importingFolder = mode === 'link' && linkCheck.state === 'folder';
+  const showEntryList = entries.length > 0 && (importingFolder || !single);
+  // Without the server's Drive API a file link can still be saved unchecked, but a folder can't be read.
+  const linkBlocked = ['checking', 'error'].includes(linkCheck.state)
+    || (linkCheck.state === 'file' && !linkCheck.file.supported)
+    || (linkCheck.state === 'unavailable' && isDriveFolderLink(driveLink.trim()));
   const overStorage = storageLeftBytes != null && totalBytes > storageLeftBytes;
 
   // Creates the dropped/picked folder tree under the chosen folder (reusing same-name
@@ -109,9 +154,10 @@ export default function UploadNoteModal({
     return (dir) => (dir ? ids.get(dir) : folderId);
   };
 
-  const submitFiles = async () => {
+  // Files picked or dropped, or the files of a Drive folder: create their folders, then queue them.
+  const submitEntries = async () => {
     if (!validEntries.length) {
-      setError(entries.length ? 'None of these files can be uploaded. Only PDFs and images up to 10 MB are allowed.' : 'Please select a file');
+      setError(entries.length ? `None of these files can be added. Only PDFs and images${mode === 'file' ? ' up to 10 MB' : ''} are allowed.` : 'Please select a file');
       return;
     }
     if (single && !title.trim()) {
@@ -122,8 +168,8 @@ export default function UploadNoteModal({
     try {
       const folderFor = await prepareFolders();
       enqueue(validEntries.map((entry) => ({
-        file: entry.file,
-        title: single ? title.trim() : titleFromFileName(entry.file.name) || entry.file.name,
+        ...(entry.file ? { file: entry.file } : { driveLink: entry.driveLink }),
+        title: single ? title.trim() : titleFromFileName(entry.name) || entry.name,
         description: single ? description.trim() : '',
         folderId: folderFor(dirOf(entry.path)),
         isPublic,
@@ -167,7 +213,7 @@ export default function UploadNoteModal({
   const handleSubmit = (event) => {
     event.preventDefault();
     setError('');
-    if (mode === 'file') submitFiles();
+    if (mode === 'file' || importingFolder) submitEntries();
     else submitLink();
   };
 
@@ -176,9 +222,51 @@ export default function UploadNoteModal({
     event.stopPropagation();
   };
 
-  const submitLabel = mode === 'link'
-    ? 'Save link'
-    : validEntries.length > 1 ? `Upload ${validEntries.length} files` : 'Upload file';
+  const submitLabel = importingFolder
+    ? `Import ${validEntries.length} ${validEntries.length === 1 ? 'file' : 'files'}`
+    : mode === 'link' ? 'Save link' : validEntries.length > 1 ? `Upload ${validEntries.length} files` : 'Upload file';
+
+  const linkStatus = {
+    checking: { text: 'Checking link…' },
+    file: linkCheck.file && (linkCheck.file.supported
+      ? { text: `${linkCheck.file.name} · ${linkCheck.file.mimeType === 'application/pdf' ? 'PDF' : 'Image'}${linkCheck.file.size != null ? ` · ${formatBytes(linkCheck.file.size)}` : ''}` }
+      : { text: `${linkCheck.file.name}: ${linkCheck.file.reason}`, isError: true }),
+    error: { text: linkCheck.message, isError: true },
+    unavailable: isDriveFolderLink(driveLink.trim())
+      ? { text: `${linkCheck.message} Folder links can't be imported yet.`, isError: true }
+      : { text: "This link couldn't be checked, but you can still save it." },
+  }[linkCheck.state];
+
+  const entryList = showEntryList && (
+    <>
+      <p className="upload-file-list-summary small mb-1" role="status">
+        {importingFolder && `${linkCheck.name} · `}
+        {validEntries.length} {validEntries.length === 1 ? 'file' : 'files'}
+        {mode === 'file' && ` · ${formatBytes(totalBytes)}`}
+        {skippedCount > 0 && ` · ${skippedCount} will be skipped`}
+        {importingFolder && linkCheck.truncated && '. Only the first 100 files are listed.'}
+      </p>
+      <ul className="upload-file-list" aria-label={importingFolder ? 'Files to import' : 'Files to upload'}>
+        {entries.map((entry) => (
+          <li key={entry.key} className={entry.error ? 'is-rejected' : ''}>
+            <span className="upload-file-list-name" title={entry.path}>
+              {entry.name}
+              {dirOf(entry.path) && <small>{dirOf(entry.path)}</small>}
+            </span>
+            <span className="upload-file-list-meta">{entry.error || (entry.size != null ? formatBytes(entry.size) : '')}</span>
+            <button
+              type="button"
+              className="upload-file-list-remove"
+              aria-label={`Remove ${entry.path}`}
+              onClick={() => setEntries((current) => current.filter((item) => item.key !== entry.key))}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
 
   return (
     <AppModal open={open} onClose={onClose} labelledBy="upload-note-title" busy={submitting} wide onSubmit={handleSubmit}>
@@ -196,15 +284,16 @@ export default function UploadNoteModal({
       {error && <div className="alert alert-danger py-2 small mb-3" role="alert">{error}</div>}
 
       <div className="btn-group mb-3" role="group" aria-label="Upload type">
-        <input type="radio" className="btn-check" name="upload-note-mode" id="upload-note-mode-file" autoComplete="off" checked={mode === 'file'} onChange={() => { setMode('file'); setError(''); }} />
+        <input type="radio" className="btn-check" name="upload-note-mode" id="upload-note-mode-file" autoComplete="off" checked={mode === 'file'} onChange={() => { setMode('file'); setError(''); setEntries([]); }} />
         <label className="btn btn-outline-primary btn-sm" htmlFor="upload-note-mode-file">Upload files</label>
-        <input type="radio" className="btn-check" name="upload-note-mode" id="upload-note-mode-link" autoComplete="off" checked={mode === 'link'} onChange={() => { setMode('link'); setError(''); }} />
+        <input type="radio" className="btn-check" name="upload-note-mode" id="upload-note-mode-link" autoComplete="off" checked={mode === 'link'} onChange={() => { setMode('link'); setError(''); setEntries([]); }} />
         <label className="btn btn-outline-primary btn-sm" htmlFor="upload-note-mode-link">Google Drive link</label>
       </div>
 
       <div className="upload-file-layout">
         {mode === 'file' ? (
-          <div className="upload-file-picker">
+          // keys stop React reusing the hidden folder <input> as the link <input> on mode switch
+          <div key="files" className="upload-file-picker">
             <div
               className={`upload-file-dropzone ${dragging ? 'upload-file-dropzone-dragover' : ''}`}
               onDragOver={(event) => { stopDrag(event); setDragging(true); }}
@@ -234,7 +323,7 @@ export default function UploadNoteModal({
               </label>
               {single && (
                 <p className="upload-file-dropzone-selected small mb-0">
-                  Selected: <strong>{entries[0].file.name}</strong>
+                  Selected: <strong>{entries[0].name}</strong>
                 </p>
               )}
             </div>
@@ -251,53 +340,32 @@ export default function UploadNoteModal({
             <button type="button" className="btn btn-link btn-sm px-0 upload-folder-link" onClick={() => folderInputRef.current?.click()}>
               Upload a folder instead
             </button>
-            {entries.length > 0 && !single && (
-              <>
-                <p className="upload-file-list-summary small mb-1" role="status">
-                  {validEntries.length} {validEntries.length === 1 ? 'file' : 'files'} · {formatBytes(totalBytes)}
-                  {skippedCount > 0 && ` · ${skippedCount} will be skipped`}
-                </p>
-                <ul className="upload-file-list" aria-label="Files to upload">
-                  {entries.map((entry) => (
-                    <li key={entry.key} className={entry.error ? 'is-rejected' : ''}>
-                      <span className="upload-file-list-name" title={entry.path}>
-                        {entry.file.name}
-                        {dirOf(entry.path) && <small>{dirOf(entry.path)}</small>}
-                      </span>
-                      <span className="upload-file-list-meta">{entry.error || formatBytes(entry.file.size)}</span>
-                      <button
-                        type="button"
-                        className="upload-file-list-remove"
-                        aria-label={`Remove ${entry.path}`}
-                        onClick={() => setEntries((current) => current.filter((item) => item.key !== entry.key))}
-                      >
-                        <X size={14} aria-hidden="true" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
+            {entryList}
           </div>
         ) : (
-          <div className="upload-file-field upload-file-link-field">
-            <label htmlFor="upload-note-link" className="form-label small fw-bold">Google Drive public link</label>
+          <div key="link" className="upload-file-field upload-file-link-field">
+            <label htmlFor="upload-note-link" className="form-label small fw-bold">Google Drive link to a file or folder</label>
             <input
               id="upload-note-link"
               type="url"
               className="form-control form-control-sm"
               value={driveLink}
               onChange={(event) => setDriveLink(event.target.value)}
-              placeholder="e.g. https://drive.google.com/file/d/1vN_XYZ.../view"
+              placeholder="e.g. https://drive.google.com/drive/folders/1vN_XYZ..."
+              aria-describedby="upload-note-link-hint"
             />
-            <small className="text-muted mt-2 d-block">
-              Ensure the link sharing is set to "<strong>Anyone with the link</strong>". The secure viewer will proxy the file automatically.
+            <small id="upload-note-link-hint" className="text-muted mt-2 d-block">
+              Paste a link to a file or a folder shared with "<strong>Anyone with the link</strong>". A folder&apos;s PDFs and images are added as notes in the same folder structure; the files stay in Drive.
             </small>
+            {linkStatus && !importingFolder && (
+              <p className={`upload-link-status small mb-0 mt-2 ${linkStatus.isError ? 'is-error' : ''}`} role="status">{linkStatus.text}</p>
+            )}
+            {importingFolder && <div className="mt-2">{entryList}</div>}
           </div>
         )}
 
         <div className="upload-file-form-column">
-          {(mode === 'link' || single || !entries.length) && (
+          {(mode === 'link' ? !importingFolder : single || !entries.length) && (
             <div className="upload-file-field">
               <label htmlFor="upload-note-name" className="form-label small">Title</label>
               <input
@@ -321,7 +389,7 @@ export default function UploadNoteModal({
               uncategorizedFolderId={uncategorizedFolderId}
               className="form-select-sm"
             />
-            {mode === 'file' && !single && entries.length > 0 && (
+            {showEntryList && (
               <small className="text-muted d-block mt-1">Each file is titled from its name. Folders you upload keep their structure.</small>
             )}
           </div>
@@ -338,7 +406,7 @@ export default function UploadNoteModal({
               </label>
             </div>
           </div>
-          {(mode === 'link' || single || !entries.length) && (
+          {(mode === 'link' ? !importingFolder : single || !entries.length) && (
             <div className="upload-file-field upload-file-description">
               <label htmlFor="upload-note-description" className="form-label small">Description (Optional)</label>
               <textarea
@@ -359,7 +427,9 @@ export default function UploadNoteModal({
         <button
           type="submit"
           className="btn btn-sm btn-edura"
-          disabled={submitting || (mode === 'file' ? !validEntries.length || atStorageLimit || overStorage : !driveLink)}
+          disabled={submitting || (mode === 'file'
+            ? !validEntries.length || atStorageLimit || overStorage
+            : importingFolder ? !validEntries.length : !driveLink.trim() || linkBlocked)}
         >
           {submitting ? 'Processing…' : submitLabel}
         </button>

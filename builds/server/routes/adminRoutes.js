@@ -14,18 +14,12 @@ import { getUploadPath } from '../middleware/uploadMiddleware.js';
 import { getResourceType, destroyCloudinaryAsset } from '../lib/cloudinaryNotes.js';
 import { getUsedStorageBytes } from '../lib/storageHelper.js';
 import { fetchDriveStream, extractDriveFileId, driveErrorResponse } from '../lib/driveHelper.js';
-import { sanitizeFilenameForHeader } from '../lib/http.js';
+import { setNoteFileHeaders } from '../lib/http.js';
 import { activeNoteFilter, approvedCommunityNoteFilter } from '../lib/noteVisibility.js';
 import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
 
 const DEFAULT_STORAGE_LIMIT_BYTES = 50 * 1024 * 1024; // 50 MB
 
-function getMimeType(note) {
-  if (note.mimeType) return note.mimeType;
-  const ext = (note.fileName || '').toLowerCase().replace(/.*\./, '');
-  const mime = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp' };
-  return mime[ext] || 'application/octet-stream';
-}
 
 const router = express.Router();
 router.param('id', rejectInvalidObjectId);
@@ -283,13 +277,8 @@ router.get('/notes/:id/file', async (req, res) => {
       
       try {
         const fetchResponse = await fetchDriveStream(fileId);
-        const contentType = fetchResponse.headers.get('content-type') || note.mimeType || 'application/pdf';
         const contentLength = fetchResponse.headers.get('content-length');
-        const dispName = note.originalName || 'drive_file';
-        
-        res.setHeader('Content-Type', contentType);
-        if (contentLength) res.setHeader('Content-Length', contentLength);
-        res.setHeader('Content-Disposition', 'inline; filename="' + sanitizeFilenameForHeader(dispName) + '"');
+        setNoteFileHeaders(res, note, { contentLength, fileName: note.originalName || 'drive_file' });
         
         return Readable.fromWeb(fetchResponse.body).pipe(res);
       } catch (err) {
@@ -303,13 +292,8 @@ router.get('/notes/:id/file', async (req, res) => {
       try {
         const fetchRes = await fetch(note.fileUrl);
         if (!fetchRes.ok) throw new Error('Failed to fetch from cloud storage');
-        const contentType = fetchRes.headers.get('content-type') || note.mimeType || 'application/pdf';
         const contentLength = fetchRes.headers.get('content-length');
-        const dispName = note.originalName || note.fileName || 'file';
-        
-        res.setHeader('Content-Type', contentType);
-        if (contentLength) res.setHeader('Content-Length', contentLength);
-        res.setHeader('Content-Disposition', 'inline; filename="' + sanitizeFilenameForHeader(dispName) + '"');
+        setNoteFileHeaders(res, note, { contentLength, fileName: note.originalName || note.fileName || 'file' });
         
         return Readable.fromWeb(fetchRes.body).pipe(res);
       } catch (err) {
@@ -319,11 +303,7 @@ router.get('/notes/:id/file', async (req, res) => {
     const filePath = getUploadPath(note.fileName);
     if (!fs.existsSync(filePath)) return res.status(404).json({ message: 'File not found' });
     const stat = fs.statSync(filePath);
-    const contentType = getMimeType(note);
-    const dispName = note.originalName || note.fileName || 'file';
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Length', stat.size);
-    res.setHeader('Content-Disposition', 'inline; filename="' + sanitizeFilenameForHeader(dispName) + '"');
+    setNoteFileHeaders(res, note, { contentLength: stat.size, fileName: note.originalName || note.fileName || 'file' });
     const stream = fs.createReadStream(filePath);
     stream.pipe(res);
   } catch (err) {

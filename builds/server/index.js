@@ -9,7 +9,6 @@ import folderRoutes from './routes/folderRoutes.js';
 import noteRoutes from './routes/noteRoutes.js';
 import publicRoutes from './routes/publicRoutes.js';
 import communityRoutes from './routes/communityRoutes.js';
-import annotationRoutes from './routes/annotationRoutes.js';
 const app = express();
 // Behind Vercel's proxy: req.ip must be the visitor's IP (used to de-duplicate note views).
 app.set('trust proxy', 1);
@@ -53,6 +52,14 @@ app.options('*', cors(corsOptions));
 
 app.use(express.json());
 
+// Basic hardening for every API reply: no MIME sniffing, never shown inside a frame, no referrer leaks.
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
+
 if (jwtSecretMissing) {
   // Only reachable on Vercel (non-Vercel already exited above). Respond with
   // a clear, consistent error instead of mounting routes that would sign/verify
@@ -65,7 +72,6 @@ if (jwtSecretMissing) {
   app.use('/api/notes', noteRoutes);
   app.use('/api/public', publicRoutes);
   app.use('/api/community-spaces', communityRoutes);
-  app.use('/api/annotations', annotationRoutes);
 }
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 

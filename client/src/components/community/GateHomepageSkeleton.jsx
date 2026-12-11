@@ -1,5 +1,3 @@
-import React from 'react';
-
 export default function GateHomepageSkeleton() {
   return (
     <div className="community-page-content" aria-hidden="true">

@@ -16,7 +16,7 @@ export function UploadsProvider({ children }) {
   const controllers = useRef(new Map());
   const update = useCallback((id, patch) => setItems((current) => patchItem(current, id, patch)), []);
 
-  // items: [{ file, title, folderId, isPublic, description }]
+  // items: [{ file or driveLink, title, folderId, isPublic, description }]
   const enqueue = useCallback((newItems) => {
     setItems((current) => [
       ...current,
@@ -31,7 +31,8 @@ export function UploadsProvider({ children }) {
       controllers.current.set(item.id, controller);
       update(item.id, { status: 'uploading', progress: 0, error: '' });
       const formData = new FormData();
-      formData.append('file', item.file);
+      if (item.file) formData.append('file', item.file);
+      else formData.append('driveLink', item.driveLink);
       formData.append('title', item.title);
       if (item.description) formData.append('description', item.description);
       if (item.folderId) formData.append('folderId', item.folderId);

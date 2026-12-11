@@ -1,4 +1,3 @@
-import React from 'react';
 import * as Icons from 'lucide-react';
 
 export default function CommunityIcon({ name, size = 24, className = "" }) {

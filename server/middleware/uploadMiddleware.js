@@ -19,7 +19,7 @@ try {
 const storage = multer.memoryStorage();
 
 const allowedExts = ['.pdf', '.jpg', '.jpeg', '.png', '.gif', '.webp'];
-const allowedMimes = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+export const allowedMimes = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 
 const fileFilter = (req, file, cb) => {
   const ext = path.extname(file.originalname).toLowerCase();

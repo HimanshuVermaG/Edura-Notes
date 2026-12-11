@@ -1,3 +1,5 @@
+import { joinDownload } from '../utils/sharedDownload';
+
 const getToken = () => localStorage.getItem('notes_token');
 
 /** Base URL for API (empty = same origin / Vite proxy). Set VITE_API_URL when backend is on another host (e.g. Vercel). */
@@ -238,16 +240,21 @@ export async function clearBlobCache() {
 }
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Public file URLs go out without the token: their route ignores it, and Vercel's CDN
+// only caches requests that carry no Authorization header.
+function fileRequestAuth(url) {
+  const token = url.startsWith('/public/') ? null : getToken();
+  return { token, headers: token ? { Authorization: `Bearer ${token}` } : {} };
+}
+
 export async function apiGetBlob(url) {
   const cached = await cacheGet(url);
   if (cached) return cached;
 
-  const token = getToken();
+  const { token, headers } = fileRequestAuth(url);
   let res;
   try {
-    res = await fetch(getApiUrl(url), {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    res = await fetch(getApiUrl(url), { headers });
   } catch (err) {
     // No connection: use the copy saved with "Save offline", if there is one.
     const saved = await getOfflineBlob(url);
@@ -268,24 +275,16 @@ export async function apiGetBlob(url) {
   return blob;
 }
 
-export async function apiGetBlobWithProgress(url, onProgress, signal) {
-  const cached = await cacheGet(url);
-  if (cached) {
-    if (onProgress) onProgress(100);
-    return cached;
-  }
-
-  const token = getToken();
+// Downloads a note file into the blob cache, reporting progress through emit.
+async function downloadFileBlob(url, signal, emit) {
+  const { token, headers } = fileRequestAuth(url);
   let res;
   try {
-    res = await fetch(getApiUrl(url), {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      signal,
-    });
+    res = await fetch(getApiUrl(url), { headers, signal });
   } catch (err) {
     const saved = err.name !== 'AbortError' && await getOfflineBlob(url);
     if (!saved) throw err;
-    if (onProgress) onProgress(100);
+    emit(100);
     return saved;
   }
 
@@ -313,12 +312,10 @@ export async function apiGetBlobWithProgress(url, onProgress, signal) {
     if (done) break;
     chunks.push(value);
     loaded += value.byteLength;
-    if (onProgress) {
-      if (!contentLength || isNaN(total)) {
-        onProgress(-loaded); // Send negative value to indicate raw bytes instead of percentage
-      } else {
-        onProgress(Math.round((loaded / total) * 100));
-      }
+    if (!contentLength || isNaN(total)) {
+      emit(-loaded); // Send negative value to indicate raw bytes instead of percentage
+    } else {
+      emit(Math.round((loaded / total) * 100));
     }
   }
 
@@ -326,4 +323,23 @@ export async function apiGetBlobWithProgress(url, onProgress, signal) {
   const blob = new Blob(chunks, { type: contentType });
   await cacheSet(url, blob);
   return blob;
+}
+
+const startFileDownload = (url) => (signal, emit) => downloadFileBlob(url, signal, emit);
+
+export async function apiGetBlobWithProgress(url, onProgress, signal) {
+  const cached = await cacheGet(url);
+  if (cached) {
+    if (onProgress) onProgress(100);
+    return cached;
+  }
+  // Joins a download a hover prefetch already started instead of fetching the file again.
+  return joinDownload(url, startFileDownload(url), { onProgress, signal });
+}
+
+// Starts downloading a note file before it's opened (see utils/notePrefetch.js), into the same cache.
+export async function prefetchFile(url) {
+  if (navigator.onLine === false || navigator.connection?.saveData) return;
+  if (await cacheGet(url)) return;
+  joinDownload(url, startFileDownload(url), { keepAlive: true }).catch(() => {});
 }

@@ -51,3 +51,11 @@ export function ownerOrPublicNoteFilter(ownerId, constraints = {}) {
     constraints,
   );
 }
+
+// What other people may see of a note (lean doc): never where its file really lives (Drive link,
+// Cloudinary URL or storage name), only whether it's a Drive note. They get the file through /file.
+export function toPublicNote(note) {
+  if (!note) return note;
+  const { driveLink, fileUrl, fileName, ...rest } = note;
+  return { ...rest, isDrive: Boolean(driveLink) };
+}

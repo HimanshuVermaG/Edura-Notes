@@ -1,6 +1,6 @@
 # Edura Notes
 
-Current implementation guide. See [Project Architecture](PROJECT.md), [Frontend Design](FRONTEND_DESIGN.md), [Technology and Viewer](TECHNOLOGY_AND_VIEWER.md), and [Hosting](hosting.md). Earlier proposals are labeled historical.
+Current implementation guide. See [Project Architecture](PROJECT.md), [Frontend Design](FRONTEND_DESIGN.md), [Technology and Viewer](TECHNOLOGY_AND_VIEWER.md), and [Hosting](hosting.md).
 
 A full-stack notes app where users sign in with Google (or email/password), organize notes in folders, upload PDFs and images (or link a Google Drive file) up to 10 MB, and view them in a secure viewer (no copy/print). Users can join subject-based **Community** spaces to share and discover notes, use a built-in **UGC NET Score Calculator**, and browse public profiles. Admins manage users, storage, community spaces/categories, pending community contributions, and what appears on public profiles.
 
@@ -53,9 +53,8 @@ A full-stack notes app where users sign in with Google (or email/password), orga
 - **Note views** – Opening a public or approved-Community note records one view per viewer per note per UTC day. Signed-in viewers count by account; guests by a day-salted SHA-256 of IP + user agent, kept 2 days (TTL) only for de-duplication. Owners and crawlers are not counted.
 - **Offline reading** – A service worker (`client/public/sw.js`, production builds only) caches the app shell and the build's JS/CSS, listed in `sw-assets.json` by a small Vite plugin. Saved notes live in IndexedDB (`edura-blob-cache`, store `offline`) and are used when the file request fails for lack of a connection. Signing out clears them.
 - **Admin panel** – Separate login at `/admin/login`; user management (search, storage limit, delete, "List profile on Explore"); note moderation ("List on Explore", bulk delete); **Community admin console** on the dashboard: create/edit/delete community spaces, manage community categories, review pending community-note contributions (approve/reject, single or bulk).
-- **Storage** – Per-user limit (default 50 MB); enforced on upload; admin can change limit per user. Usage counts app-stored file bytes, including Trash; Google Drive links are excluded. `GET /api/notes/storage` reports used/allowed bytes and app-stored files with unknown sizes. Legacy sizes can be recovered with `npm run backfill:storage -- --apply` after reviewing the default dry-run report.
+- **Storage** – Per-user limit (default 50 MB); enforced on upload; admin can change limit per user. Usage counts app-stored file bytes, including Trash; Google Drive links are excluded. `GET /api/notes/storage` reports used/allowed bytes and app-stored files with unknown sizes.
 - **Profile editing** – Signed-in users can edit their name, bio, and social links (GitHub/LinkedIn/Twitter/website) from a profile modal in the navbar.
-- **Sticky-note annotations** – Backend model + full CRUD API exist (`/api/annotations`, per-note and per-user scoped), but this is **not yet wired into any viewer UI** — worth knowing if you're picking up loose threads in this codebase.
 
 ---
 
@@ -215,6 +214,7 @@ For detailed instructions on deploying the server (Vercel/Railway/Render) and cl
 | `PORT` | No | Server port (default `5001`) |
 | `CLIENT_ORIGIN` | No | Allowed frontend origins, comma-separated; use `http://localhost:5173` locally and configure production origins explicitly |
 | `GOOGLE_CLIENT_ID` | Yes* | Google OAuth 2.0 Web application client ID |
+| `GOOGLE_API_KEY` | No | Google Drive API key (same Cloud project, Drive API enabled, key restricted to the Drive API). Enables Drive folder import and real name/type checks for Drive file links; without it, single file links still save unchecked. Server-side only |
 | `CLOUDINARY_CLOUD_NAME` | Yes* | Cloudinary cloud name |
 | `CLOUDINARY_API_KEY` | Yes* | Cloudinary API key |
 | `CLOUDINARY_API_SECRET` | Yes* | Cloudinary API secret (keep server-side only) |
@@ -246,6 +246,7 @@ For detailed instructions on deploying the server (Vercel/Railway/Render) and cl
 
 - **List notes:** `GET /api/notes?page=1&limit=10&folderIds=...&search=...&sort=modified` (auth). Only returns non-trashed notes, with `communitySpaceId` populated to `{ _id, name }`. `sort` is `modified` (default, `updatedAt` newest first), `uploaded` (`createdAt` newest first), `name` (title A–Z, case-insensitive) or `size` (largest first); each has a stable ID tie-breaker and unknown values fall back to `modified`.
 - **Upload:** `POST /api/notes` (multipart: `file`, or `driveLink` instead of a file, + `title, description, folderId, isPublic`). Enforces the per-user storage quota on file uploads (not on Drive links).
+- **Google Drive folder import:** the Upload dialog sends a pasted link to `GET /api/notes/drive-info`, which reads it with the Drive API v3 (`server/lib/driveHelper.js`, key from `GOOGLE_API_KEY`, never sent to the browser or logged). For a folder, the client recreates the folder tree like a folder upload and queues one `POST /api/notes` per supported file with its Drive file link. Files stay in Drive: if the owner stops sharing or deletes one, that note stops opening.
 - **Edit / replace file / switch to a Drive link:** `PUT /api/notes/:id`.
 - **Soft-delete / Trash:** `DELETE /api/notes/:id` moves a note to trash (`deletedAt` set); `GET /api/notes/trash/list`, `PUT /api/notes/trash/restore/:id`, `DELETE /api/notes/trash/purge/:id`, `POST /api/notes/trash/empty`. Trash auto-purges anything older than 30 days on next `trash/list` fetch. **Note:** `POST /api/notes/bulk-delete` (used by Manage's bulk actions) hard-deletes directly and bypasses trash — this is an intentional shortcut in the current implementation, not a bug to "fix" without checking with whoever relies on that bulk behavior.
 - **Bulk actions:** `POST /api/notes/bulk-delete`, `PUT /api/notes/bulk-move`, `PUT /api/notes/bulk-visibility`.
@@ -253,9 +254,9 @@ For detailed instructions on deploying the server (Vercel/Railway/Render) and cl
 
 ### Visibility and folder invariants
 
-Shared filters in `server/lib/noteVisibility.js` combine constraints with `$and`. Active notes have `deletedAt: null`; public grants are independently `isPublic`, `listedOnExplore`, or an approved Community reference. Owners can read active private notes through owner routes. Trashed notes are excluded from normal note/file, bookmark, profile, Explore, sitemap and Community reads. Community surfaces/actions require active approved contributions. Inaccessible note reads use 404.
+Shared filters in `server/lib/noteVisibility.js` combine constraints with `$and`. Active notes have `deletedAt: null`; public grants are independently `isPublic`, `listedOnExplore`, or an approved Community reference. Owners can read active private notes through owner routes. Trashed notes are excluded from normal note/file, bookmark, profile, sitemap and Community reads. Community surfaces/actions require active approved contributions. Inaccessible note reads use 404.
 
-Contributing, reviewing/rejecting, uncontributing and deleting a Community space preserve independent public flags. Historical forced `isPublic: true` values are not reverted. Explore remains admin-curated, and public-profile folder records are not filtered at the API boundary.
+Contributing, reviewing/rejecting, uncontributing and deleting a Community space preserve independent public flags. Historical forced `isPublic: true` values are not reverted. `listedOnExplore` remains an admin-only grant, and public-profile folder records are not filtered at the API boundary.
 
 Folder assignment and movement validate owner access; self/descendant moves and case-insensitive duplicate sibling names are rejected. Root and Uncategorized cannot be renamed/moved/deleted, and Uncategorized cannot contain folders. Deleting an ordinary folder sends direct notes to Uncategorized and promotes direct child folders to its parent, keeping descendants attached; promotion conflicts return 409.
 
@@ -266,7 +267,6 @@ Folder assignment and movement validate owner access; self/descendant moves and 
 - **Search:** `GET /api/community-spaces/search?q=deadlock&spaceId=&page=1&limit=20` searches approved active notes by title or description (case-insensitive, regex characters treated as plain text), across all spaces or one.
 - **Join/leave:** `POST /api/community-spaces/:id/toggle-join` (auth).
 - **Contribute / remove a note:** `PUT /api/notes/:id/contribute` sets `communitySpaceId`/`communityTopic` and `status: 'pending'` without changing the owner's public setting. Community review controls Community visibility; an existing `isPublic` or admin `listedOnExplore` grant remains independent. `PUT /api/notes/:id/uncontribute` unlinks the note and sets `status: 'approved'` while preserving those grants.
-- **Comments (retained API, no viewer UI):** `GET /api/community-spaces/notes/:noteId/comments?limit=30&before=<cursor>` returns chronological cursor pages; `POST` adds a comment and `DELETE /api/community-spaces/comments/:id` deletes an own comment or any comment for admins.
 - **Admin curation:** space/category CRUD and pending-contribution review all live under `/api/admin/*` (see [API reference](#api-reference)) — the member-facing `communityRoutes.js` never creates/deletes spaces or approves contributions.
 
 ### Score Calculator
@@ -275,9 +275,8 @@ Folder assignment and movement validate owner access; self/descendant moves and 
 - **Engine:** `client/src/utils/scoreCalculatorEngine.js` — `parseResponseSheet(html)`, `parseAnswerKey(html)`, `computeScore(responseData, keyData, opts)`, all pure functions built on `DOMParser`.
 - **UI:** `client/src/pages/ScoreCalculator.jsx` + `client/src/components/scoreCalculator/*` (`UploadPanel`, `CandidateDetails`, `ScoreSummary`, `SectionBreakdownTable`, `QuestionDetailTable`).
 
-### Public & Explore
+### Public
 
-- **Explore notes/users:** `GET /api/public/explore/notes`, `GET /api/public/explore/users` — admin-curated only (`listedOnExplore` / `profileListedOnExplore`).
 - **Public profile:** `GET /api/public/profile/:userId` — returns an existing user, all their folder records, and only active publicly visible notes, plus computed contributor badges. It currently does not gate access on `profileListedOnExplore` or public-note count. The frontend hides unrelated folder rows; this is not API-level folder privacy.
 - **Public note:** `GET /api/public/notes/:id` and `.../file` — active notes are visible if `isPublic`, `listedOnExplore`, or approved-community. Trashed notes are hidden through normal read routes until restored.
 - **Record a view:** `POST /api/public/notes/:id/view` (optional auth) — 404 for notes that aren't publicly visible, otherwise 204. Counts at most once per viewer per note per day (`NoteView` unique index); skips the owner and crawler user agents. A new view increments `Note.viewCount` (without touching `updatedAt`) and the owner's `DailyViews` row.
@@ -330,7 +329,7 @@ Notes Handling/
 │   ├── src/
 │   │   ├── api/            # API client (fetch + auth header, blob fetch w/ progress)
 │   │   ├── components/     # Layout, AccountMenu, MobileTabBar, ProtectedRoute, AdminRoute,
-│   │   │                   # AdminLayout, AppModal, ConfirmModal, ErrorBoundary, FolderList,
+│   │   │                   # AdminLayout, AppModal, ConfirmModal, ErrorBoundary,
 │   │   │                   # FolderTreeSelect, FolderDialogs, UploadNoteModal, TableSkeleton,
 │   │   │                   # WorkspaceSidebar, MyFilesSidebar, DriveFileTable,
 │   │   │                   # SortBySelect, SecureNoteViewer(Lazy)
@@ -351,12 +350,12 @@ Notes Handling/
 │   ├── package.json
 │   └── vite.config.js
 ├── server/                 # Express backend
-│   ├── lib/                 # cloudinary, drive, storage, visibility helpers, vote data cleanup
+│   ├── lib/                 # cloudinary, drive, storage and visibility helpers
 │   ├── middleware/          # authMiddleware, adminMiddleware, uploadMiddleware (Multer)
 │   ├── models/               # User, Note, Folder, CommunitySpace, Comment, Annotation
 │   ├── routes/                # authRoutes, adminRoutes, folderRoutes, noteRoutes,
-│   │                          # publicRoutes, communityRoutes, annotationRoutes
-│   ├── scripts/               # seed scripts, storage backfill, vote data cleanup
+│   │                          # publicRoutes, communityRoutes
+│   ├── scripts/               # demo and admin user seeds
 │   ├── .env.example
 │   └── package.json
 ├── builds/                  # (generated, not committed) local deploy packages — see Scripts
@@ -376,8 +375,6 @@ Notes Handling/
 | test | `npm test` | Run API and utility tests; API fixtures require `mongod` on `PATH` |
 | seed:admin | `npm run seed:admin` | Create/update admin user (uses `ADMIN_EMAIL`) |
 | seed:demo | `npm run seed:demo` | Create demo user (see script) |
-| backfill:storage | `npm run backfill:storage` / `npm run backfill:storage -- --apply` | Dry-run by default; recover missing stored-file sizes from Cloudinary or legacy local files, then optionally persist resolved sizes |
-| remove:community-votes | `npm run remove:community-votes` / `-- --apply` | One-time cleanup after voting was removed: the dry run counts the `communityvotes` collection and legacy `votes` arrays on notes; `--apply` drops the collection and unsets the arrays |
 
 ### Client (`client/`)
 
@@ -392,8 +389,6 @@ Notes Handling/
 ### Validation and maintenance notes
 
 Run tests from the relevant package directory. Server API fixtures require `mongod` on PATH and create disposable test databases; do not point tests at production. Client builds retain Recharts admin charts. The former missing PanoramaContext package error is not an expected acceptance failure; large-chunk warnings may remain. Commands here are instructions, not a claim that tests or migrations ran during this documentation update.
-
-Storage recovery uses the configured server database: run `npm run backfill:storage` first to inspect the dry-run report, then explicitly use `-- --apply` if approved for that environment. It recovers unknown app-stored sizes and excludes external Drive links. Run `npm run remove:community-votes` the same way (dry run first, then `-- --apply`) once to delete the data left by the removed vote feature.
 
 ### Packaging a local deploy bundle
 
@@ -428,9 +423,10 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 | `GET /` | auth | `page, limit, folderId, folderIds, search, sort` (`modified` default, `uploaded`, `name`, `size`) — non-trashed only |
 | `GET /storage` | auth | `{ usedBytes, limitBytes, unmeasuredCount }`; usage covers app-stored files, not external Drive links |
 | `GET /bookmarks` | auth | `?ids=` — at most 100 IDs per batch; owner-active-private or publicly accessible active notes; client restores saved order |
+| `GET /drive-info` | auth | `?link=` a Drive file or folder link (needs `GOOGLE_API_KEY`, else 503). File: `{ kind: 'file', file }`; folder: `{ kind: 'folder', name, files, truncated }`, listing sub-folders breadth-first up to 100 files / 50 folders. Each file is `{ id, name, mimeType, size, link, path?, supported, reason }`; Google Docs, shortcuts and non-PDF/image types are `supported: false`. 404 when not shared with "Anyone with the link" |
 | `GET /:id` / `GET /:id/file` | auth | Owned note; file streams from Cloudinary, Drive link, or disk |
-| `POST /` | auth | Multipart `file` **or** `driveLink`, + `title, description, folderId, isPublic, communitySpaceId?, communityTopic?` |
-| `PUT /:id` | auth | Update fields; optional replacement `file` or `driveLink` |
+| `POST /` | auth | Multipart `file` **or** `driveLink`, + `title, description, folderId, isPublic, communitySpaceId?, communityTopic?`. Folder links are rejected (400); with `GOOGLE_API_KEY` the Drive file must be shared and a PDF/image, and its real name, type and size are stored |
+| `PUT /:id` | auth | Update fields; optional replacement `file` or `driveLink` (same Drive checks as `POST /`) |
 | `PUT /:id/contribute` / `PUT /:id/uncontribute` | auth | Link/unlink note to a community space |
 | `DELETE /:id` | auth | Soft-delete (trash) |
 | `GET /trash/list` | auth | Auto-purges 30-day-old trash, returns the rest |
@@ -444,7 +440,13 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 
 ### Public (`/api/public`) — no auth
 
-`GET /explore/notes`, `GET /explore/users`, `GET /profile/:userId`, `GET /profile/:userId/stats`, `GET /notes/:id`, `GET /notes/:id/file`, `POST /notes/:id/view` (optional auth).
+`GET /profile/:userId`, `GET /profile/:userId/stats`, `GET /notes/:id`, `GET /notes/:id/file`, `POST /notes/:id/view` (optional auth).
+
+`GET /notes/:id/file` replies with `Cache-Control: public, max-age=0, s-maxage=300`, so Vercel's CDN keeps a public note's file for 5 minutes and later viewers skip the Google Drive or Cloudinary fetch. The client sends these requests without an `Authorization` header, because Vercel never caches a request that has one. Trade-off: after a note is made private or deleted, its file can still be fetched by this URL for up to 5 minutes. Error replies and the owner route `/api/notes/:id/file` are never cached.
+
+Replies that show someone else's note (public note, profile, Community lists, search and note, other people's bookmarks) never include `driveLink`, `fileUrl` or `fileName`; they carry `isDrive` instead, and the file is only reachable through `/file`. The owner's own routes still return them.
+
+Every note file reply (owner, public and admin `/file`) sets `Content-Type` from the note's stored type, and only when it is an allowed upload type (otherwise `application/octet-stream`). It also sends `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, so a mislabeled or swapped file can't run as a page. All API replies send `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
 
 ### Community (`/api/community-spaces`)
 
@@ -456,13 +458,6 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 | `GET /notes/:noteId` | optional | Approved active note detail for direct links |
 | `GET /top-contributors` | none | Top 4 by approved note count |
 | `POST /:id/toggle-join` | auth | Join/leave |
-| `GET /notes/:noteId/comments` | none | Cursor page, default limit 30 |
-| `POST /notes/:noteId/comments` | auth | `{ text }` |
-| `DELETE /comments/:id` | auth | Own comment, or any if admin |
-
-### Annotations (`/api/annotations`) — backend only, not yet used by any UI
-
-`GET /:noteId`, `POST /`, `PUT /:id`, `DELETE /:id` — all auth, scoped per-note **and** per-user (no shared annotations).
 
 ### Admin (`/api/admin`) — all require admin JWT
 
@@ -530,11 +525,11 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 
 ### Comment
 
-`noteId`, `userId`, `text` (max 1000 chars) — comments on community notes.
+`noteId`, `userId`, `text` (max 1000 chars). Legacy: no API creates comments any more; the model stays so deleting a user or a Community space clears old records.
 
 ### Annotation
 
-`noteId`, `userId`, `pageNumber`, `x`, `y` (percentage coords), `text` (max 1000 chars), `color` — model + API exist; not currently rendered by any viewer component.
+`noteId`, `userId`, `pageNumber`, `x`, `y` (percentage coords), `text` (max 1000 chars), `color`. Legacy: no API creates annotations any more; the model stays so deleting a user clears old records.
 
 ---
 
@@ -554,4 +549,4 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 4. **Trash:** `DELETE /api/notes/:id` and `POST /api/notes/bulk-delete` both soft-delete (set `deletedAt`); My Files offers Undo, which calls `PUT /api/notes/trash/restore/:id` per note.
 5. **Upload limit:** 10 MB per file (client and server), enforced only for Cloudinary uploads — Google Drive link notes aren't subject to it.
 6. **CORS:** For production, set `CLIENT_ORIGIN` in `server/.env` to your frontend URL so the API only accepts requests from that origin.
-7. **Documentation:** [PROJECT.md](PROJECT.md) describes current architecture; [FRONTEND_DESIGN.md](FRONTEND_DESIGN.md) describes current UI. UX, UI-upgrade, Cloudinary-plan and upgrade-suggestion documents retain historical proposals with status notices.
+7. **Documentation:** [PROJECT.md](PROJECT.md) describes current architecture; [FRONTEND_DESIGN.md](FRONTEND_DESIGN.md) describes current UI.

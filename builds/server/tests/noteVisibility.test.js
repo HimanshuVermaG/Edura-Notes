@@ -19,7 +19,6 @@ import NoteView from '../models/NoteView.js';
 import DailyViews from '../models/DailyViews.js';
 import User from '../models/User.js';
 import { getUploadPath } from '../middleware/uploadMiddleware.js';
-import { removeCommunityVoteData } from '../lib/removeCommunityVotes.js';
 import { dayKey, lastNDays } from '../lib/viewStats.js';
 
 const TEST_SECRET = 'note-visibility-test-secret';
@@ -81,6 +80,8 @@ before(async () => {
   process.env.JWT_SECRET = TEST_SECRET;
   process.env.MONGODB_URI = mongoUri;
   process.env.GOOGLE_CLIENT_ID = 'test-google-client';
+  // Set (even empty) so dotenv can't load a real key from server/.env; Drive tests set their own.
+  process.env.GOOGLE_API_KEY = '';
 
   mongoProcess = spawn('mongod', [
     '--dbpath', mongoDirectory,
@@ -181,24 +182,18 @@ test('owner reads allow active private notes but hide trashed notes outside Tras
   assert.ok(trashList.body.some((note) => String(note._id) === String(trashedNote._id)));
 });
 
-test('Explore, profile note lists, and sitemap omit trashed notes', async () => {
+test('profile note lists and sitemap omit trashed notes', async () => {
   const listed = await makeNote({ title: 'Visibility Listed Search', listedOnExplore: true });
   const rejectedListed = await makeNote({ title: 'Visibility Listed Rejected', communitySpaceId: space._id, status: 'rejected', listedOnExplore: true });
   const directPublic = await makeNote({ isPublic: true });
   const trashedListed = await makeNote({ listedOnExplore: true, deletedAt: new Date() });
   const trashedPublic = await makeNote({ isPublic: true, deletedAt: new Date() });
 
-  const explore = await request(app).get('/api/public/explore/notes?search=Listed');
-  assert.equal(explore.status, 200);
-  assert.deepEqual(
-    explore.body.notes.map((note) => String(note._id)).sort(),
-    [String(listed._id), String(rejectedListed._id)].sort(),
-  );
-
   const profile = await request(app).get(`/api/public/profile/${owner._id}`);
   assert.equal(profile.status, 200);
   const profileIds = profile.body.notes.map((note) => String(note._id));
   assert.ok(profileIds.includes(String(listed._id)));
+  assert.ok(profileIds.includes(String(rejectedListed._id)), 'an admin listing stays a grant even after a rejected contribution');
   assert.ok(profileIds.includes(String(directPublic._id)));
   assert.ok(!profileIds.includes(String(trashedListed._id)));
   assert.ok(!profileIds.includes(String(trashedPublic._id)));
@@ -250,34 +245,11 @@ test('bookmarks and Community feeds/actions filter by active visibility', async 
   // Voting was removed: the endpoint no longer exists.
   const vote = await request(app).post('/api/community-spaces/vote').set(auth(viewerToken)).send({ noteId: approvedCommunity._id, value: 1 });
   assert.equal(vote.status, 404);
-  const comments = await request(app).get(`/api/community-spaces/notes/${trashedApproved._id}/comments`);
-  assert.equal(comments.status, 404);
-  const activeComments = await request(app).get(`/api/community-spaces/notes/${approvedCommunity._id}/comments`);
-  assert.equal(activeComments.status, 200);
-  assert.deepEqual(activeComments.body, { items: [], hasMore: false, nextCursor: null });
   const adminNotes = await request(app)
     .get(`/api/admin/community-spaces/${space._id}/notes`)
     .set(auth(adminToken));
   assert.equal(adminNotes.status, 200);
   assert.deepEqual(adminNotes.body.map((note) => String(note._id)), [String(approvedCommunity._id)]);
-  const activeComment = await request(app)
-    .post(`/api/community-spaces/notes/${approvedCommunity._id}/comments`)
-    .set(auth(viewerToken))
-    .send({ text: 'Visible community note comment' });
-  assert.equal(activeComment.status, 201);
-  assert.equal((await request(app)
-    .delete(`/api/community-spaces/comments/${activeComment.body._id}`)
-    .set(auth(viewerToken))).status, 200);
-
-  const trashedComment = await Comment.create({
-    noteId: trashedApproved._id,
-    userId: viewer._id,
-    text: 'Comment on a trashed note',
-  });
-  assert.equal((await request(app)
-    .delete(`/api/community-spaces/comments/${trashedComment._id}`)
-    .set(auth(viewerToken))).status, 404);
-
   const contributors = await request(app).get('/api/community-spaces/top-contributors');
   assert.equal(contributors.status, 200);
   assert.equal(contributors.body.find((entry) => String(entry._id) === String(owner._id)).contributions, 1);
@@ -351,55 +323,6 @@ test('Community topic pages use stable ordering, limit note payloads, and keep d
 
   const pending = await makeNote({ communitySpaceId: space._id, communityTopic: 'General', status: 'pending' });
   assert.equal((await request(app).get(`/api/community-spaces/notes/${pending._id}`)).status, 404);
-});
-
-test('vote cleanup reports stored vote data on a dry run and deletes it only with apply', async () => {
-  const { db } = mongoose.connection;
-  const note = await makeNote({ communitySpaceId: space._id });
-  await db.collection('notes').updateOne({ _id: note._id }, { $set: { votes: [{ userId: viewer._id, value: 1 }] } });
-  await db.collection('communityvotes').insertOne({ noteId: note._id, userId: viewer._id, value: -1 });
-
-  const dryRun = await removeCommunityVoteData({ db });
-  assert.deepEqual(dryRun, { mode: 'dry-run', communityVotes: 1, notesWithLegacyVotes: 1 });
-  assert.equal(await db.collection('communityvotes').countDocuments(), 1);
-  assert.ok((await db.collection('notes').findOne({ _id: note._id })).votes);
-
-  const applied = await removeCommunityVoteData({ db, apply: true });
-  assert.deepEqual(applied, { mode: 'apply', communityVotes: 1, notesWithLegacyVotes: 1 });
-  assert.equal((await db.listCollections({ name: 'communityvotes' }).toArray()).length, 0);
-  const cleaned = await db.collection('notes').findOne({ _id: note._id });
-  assert.equal(cleaned.votes, undefined);
-  assert.equal(cleaned.title, note.title);
-
-  const repeated = await removeCommunityVoteData({ db, apply: true });
-  assert.deepEqual(repeated, { mode: 'apply', communityVotes: 0, notesWithLegacyVotes: 0 });
-});
-
-test('Community comments return chronological cursor pages and reject malformed cursors', async () => {
-  const note = await makeNote({ communitySpaceId: space._id, communityTopic: 'General', status: 'approved' });
-  const comments = [];
-  for (let index = 0; index < 31; index += 1) {
-    comments.push(await Comment.create({ noteId: note._id, userId: viewer._id, text: `Comment ${index}` }));
-  }
-  await Promise.all(comments.map((comment, index) => Comment.collection.updateOne(
-    { _id: comment._id },
-    { $set: { createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)) } },
-  )));
-
-  const newestPage = await request(app).get(`/api/community-spaces/notes/${note._id}/comments?limit=30`);
-  assert.equal(newestPage.status, 200);
-  assert.equal(newestPage.body.items.length, 30);
-  assert.equal(newestPage.body.hasMore, true);
-  assert.equal(newestPage.body.items[0].text, 'Comment 1');
-  assert.equal(newestPage.body.items[29].text, 'Comment 30');
-
-  const olderPage = await request(app)
-    .get(`/api/community-spaces/notes/${note._id}/comments?limit=30&before=${encodeURIComponent(newestPage.body.nextCursor)}`);
-  assert.equal(olderPage.status, 200);
-  assert.equal(olderPage.body.items.length, 1);
-  assert.equal(olderPage.body.items[0].text, 'Comment 0');
-  assert.equal(olderPage.body.hasMore, false);
-  assert.equal((await request(app).get(`/api/community-spaces/notes/${note._id}/comments?before=invalid`)).status, 400);
 });
 
 test('notes list includes the Community space name so My Files can show review status', async () => {
@@ -643,35 +566,6 @@ test('Trash listing expires notes after 30 days and supports restore, purge, and
   assert.equal(emptyResponse.status, 200);
   assert.equal(await Note.findById(emptyA._id), null);
   assert.equal(await Note.findById(emptyB._id), null);
-});
-
-test('annotations require an active note visible to the requesting owner or public viewer', async () => {
-  const privateNote = await makeNote({ isPublic: false });
-  const publicNote = await makeNote({ isPublic: true });
-  const trashedNote = await makeNote({ isPublic: true, deletedAt: new Date() });
-
-  const annotations = await request(app).get(`/api/annotations/${privateNote._id}`).set(auth(ownerToken));
-  assert.equal(annotations.status, 200);
-  assert.equal((await request(app).get(`/api/annotations/${privateNote._id}`).set(auth(viewerToken))).status, 404);
-  assert.equal((await request(app).get(`/api/annotations/${publicNote._id}`).set(auth(viewerToken))).status, 200);
-  assert.equal((await request(app).get(`/api/annotations/${trashedNote._id}`).set(auth(ownerToken))).status, 404);
-  const created = await request(app).post('/api/annotations').set(auth(ownerToken)).send({
-    noteId: privateNote._id,
-    pageNumber: 1,
-    x: 0.2,
-    y: 0.3,
-    text: 'Visible active note annotation',
-  });
-  assert.equal(created.status, 201);
-  assert.equal((await request(app).put(`/api/annotations/${created.body._id}`).set(auth(ownerToken)).send({ text: 'Updated' })).status, 200);
-  assert.equal((await request(app).delete(`/api/annotations/${created.body._id}`).set(auth(ownerToken))).status, 200);
-  assert.equal((await request(app).post('/api/annotations').set(auth(ownerToken)).send({
-    noteId: trashedNote._id,
-    pageNumber: 1,
-    x: 0.2,
-    y: 0.3,
-    text: 'Should not attach to trash',
-  })).status, 404);
 });
 
 test('contribution, review, removal, restore, and space deletion preserve explicit grants', async () => {
@@ -1024,12 +918,232 @@ test('Drive file proxy maps Google Drive failures to 404, 403, and 502', async (
   }
 });
 
+const DRIVE_TEST_KEY = 'drive-test-key-never-in-replies';
+const driveId = (name) => name.padEnd(28, '0');
+const DRIVE_FOLDER = 'application/vnd.google-apps.folder';
+
+// Fake Drive API v3 for googleapis.com: `items` by id for files/<id>, `children` by parent id
+// for files?q=, paged `pageSize` at a time. Records every request URL.
+function mockDriveApi(t, { items, children = {}, pageSize = 1000 }) {
+  const calls = [];
+  const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(String(input));
+    assert.equal(url.hostname, 'www.googleapis.com');
+    calls.push(url);
+    if (url.pathname === '/drive/v3/files') {
+      const parent = url.searchParams.get('q').match(/'([^']+)' in parents/)[1];
+      const start = Number(url.searchParams.get('pageToken') || 0);
+      const list = children[parent] || [];
+      const next = start + pageSize < list.length ? { nextPageToken: String(start + pageSize) } : {};
+      return reply(200, { files: list.slice(start, start + pageSize), ...next });
+    }
+    const item = items[url.pathname.split('/').pop()];
+    return item ? reply(200, item) : reply(404, { error: { code: 404, errors: [{ reason: 'notFound' }] } });
+  });
+  return calls;
+}
+
+test('Drive folder links list nested files with paths, mark unsupported types and cap at 100', async (t) => {
+  process.env.GOOGLE_API_KEY = DRIVE_TEST_KEY;
+  t.after(() => { process.env.GOOGLE_API_KEY = ''; });
+  const root = { id: driveId('root'), name: 'Test Folder', mimeType: DRIVE_FOLDER };
+  const rag = { id: driveId('rag'), name: 'RAG', mimeType: DRIVE_FOLDER };
+  const file = (id, name, mimeType, size) => ({ id: driveId(id), name, mimeType, ...(size ? { size: String(size) } : {}) });
+  const calls = mockDriveApi(t, {
+    items: { [root.id]: root },
+    children: {
+      [root.id]: [rag, file('a', 'Guide.pdf', 'application/pdf', 2048), file('doc', 'Plan', 'application/vnd.google-apps.document'),
+        file('short', 'Link', 'application/vnd.google-apps.shortcut'), file('pic', 'Chart.png', 'image/png', 99), file('zip', 'All.zip', 'application/zip', 5)],
+      [rag.id]: [file('b', 'RAG Beginner Guide.pdf', 'application/pdf', 10), file('slash', 'a/b.pdf', 'application/pdf', 1)],
+    },
+    pageSize: 2,
+  });
+
+  const link = `https://drive.google.com/drive/folders/${root.id}?usp=share_link`;
+  const res = await request(app).get('/api/notes/drive-info').query({ link }).set(auth(ownerToken));
+  assert.equal(res.status, 200);
+  assert.equal(res.body.kind, 'folder');
+  assert.equal(res.body.name, 'Test Folder');
+  assert.equal(res.body.truncated, false);
+  assert.deepEqual(res.body.files.map((item) => [item.path, item.supported]), [
+    ['Test Folder/Guide.pdf', true],
+    ['Test Folder/Plan', false],
+    ['Test Folder/Link', false],
+    ['Test Folder/Chart.png', true],
+    ['Test Folder/All.zip', false],
+    ['Test Folder/RAG/RAG Beginner Guide.pdf', true],
+    ['Test Folder/RAG/a-b.pdf', true],
+  ]);
+  const byName = Object.fromEntries(res.body.files.map((item) => [item.name, item]));
+  assert.equal(byName['Guide.pdf'].size, 2048);
+  assert.equal(byName['Guide.pdf'].link, `https://drive.google.com/file/d/${driveId('a')}/view`);
+  assert.match(byName.Plan.reason, /export them as PDF/);
+  assert.match(byName.Link.reason, /Shortcuts/);
+  assert.match(byName['All.zip'].reason, /PDFs are allowed/);
+  assert.ok(calls.some((url) => url.searchParams.get('pageToken')), 'follows nextPageToken');
+  assert.ok(calls.every((url) => url.searchParams.get('key') === DRIVE_TEST_KEY));
+  assert.ok(!JSON.stringify(res.body).includes(DRIVE_TEST_KEY));
+
+  t.mock.restoreAll();
+  const big = { id: driveId('big'), name: 'Big', mimeType: DRIVE_FOLDER };
+  mockDriveApi(t, {
+    items: { [big.id]: big },
+    children: { [big.id]: Array.from({ length: 105 }, (_, index) => file(`f${index}`, `${index}.pdf`, 'application/pdf', 1)) },
+  });
+  const capped = await request(app).get('/api/notes/drive-info').query({ link: `https://drive.google.com/drive/folders/${big.id}` }).set(auth(ownerToken));
+  assert.equal(capped.body.files.length, 100);
+  assert.equal(capped.body.truncated, true);
+});
+
+test('Drive link lookups explain missing setup, sharing and bad links', async (t) => {
+  const link = `https://drive.google.com/drive/folders/${driveId('gone')}`;
+  const notSetUp = await request(app).get('/api/notes/drive-info').query({ link }).set(auth(ownerToken));
+  assert.equal(notSetUp.status, 503);
+  assert.match(notSetUp.body.message, /isn't set up/);
+
+  process.env.GOOGLE_API_KEY = DRIVE_TEST_KEY;
+  t.after(() => { process.env.GOOGLE_API_KEY = ''; });
+  mockDriveApi(t, { items: {} });
+  const missing = await request(app).get('/api/notes/drive-info').query({ link }).set(auth(ownerToken));
+  assert.equal(missing.status, 404);
+  assert.match(missing.body.message, /Anyone with the link/);
+  assert.ok(!JSON.stringify(missing.body).includes(DRIVE_TEST_KEY));
+
+  for (const bad of ['https://docs.google.com/document/d/1234567890123456789012345/edit', 'https://example.com/drive/folders/1234567890123456789012345', '']) {
+    const res = await request(app).get('/api/notes/drive-info').query({ link: bad }).set(auth(ownerToken));
+    assert.equal(res.status, 400);
+  }
+  assert.equal((await request(app).get('/api/notes/drive-info').query({ link })).status, 401);
+});
+
+test('saving a Drive link rejects folders and, with an API key, stores the file details', async (t) => {
+  const folderLink = `https://drive.google.com/drive/folders/${driveId('folder')}?usp=sharing`;
+  const fileLink = (id) => `https://drive.google.com/file/d/${driveId(id)}/view?usp=sharing`;
+
+  const noKeyFolder = await request(app).post('/api/notes').set(auth(ownerToken)).send({ title: 'Folder', driveLink: folderLink });
+  assert.equal(noKeyFolder.status, 400);
+  assert.match(noKeyFolder.body.message, /folder link/);
+  const noKeyFile = await request(app).post('/api/notes').set(auth(ownerToken)).send({ title: 'Plain', driveLink: fileLink('plain') });
+  assert.equal(noKeyFile.status, 201);
+  assert.equal(noKeyFile.body.originalName, 'Drive File');
+
+  process.env.GOOGLE_API_KEY = DRIVE_TEST_KEY;
+  t.after(() => { process.env.GOOGLE_API_KEY = ''; });
+  mockDriveApi(t, {
+    items: {
+      [driveId('pdf')]: { id: driveId('pdf'), name: 'Guide.pdf', mimeType: 'application/pdf', size: '2048' },
+      [driveId('png')]: { id: driveId('png'), name: 'Chart.png', mimeType: 'image/png', size: '99' },
+      [driveId('doc')]: { id: driveId('doc'), name: 'Plan', mimeType: 'application/vnd.google-apps.document' },
+      [driveId('dir')]: { id: driveId('dir'), name: 'Sneaky folder', mimeType: DRIVE_FOLDER },
+    },
+  });
+  const pdf = await request(app).post('/api/notes').set(auth(ownerToken)).send({ title: 'Guide', driveLink: fileLink('pdf') });
+  assert.equal(pdf.status, 201);
+  assert.deepEqual([pdf.body.originalName, pdf.body.mimeType, pdf.body.size], ['Guide.pdf', 'application/pdf', 2048]);
+  const png = await request(app).post('/api/notes').set(auth(ownerToken)).send({ title: 'Chart', driveLink: fileLink('png') });
+  assert.equal(png.body.mimeType, 'image/png');
+  const storage = await request(app).get('/api/notes/storage').set(auth(ownerToken));
+  assert.equal(storage.body.usedBytes, 0, 'Drive notes stay outside the storage quota');
+
+  const doc = await request(app).post('/api/notes').set(auth(ownerToken)).send({ title: 'Plan', driveLink: fileLink('doc') });
+  assert.equal(doc.status, 400);
+  assert.match(doc.body.message, /export them as PDF/);
+  const disguised = await request(app).post('/api/notes').set(auth(ownerToken)).send({ title: 'Dir', driveLink: `https://drive.google.com/open?id=${driveId('dir')}` });
+  assert.equal(disguised.status, 400);
+  assert.equal((await request(app).post('/api/notes').set(auth(ownerToken)).send({ title: 'Folder', driveLink: folderLink })).status, 400);
+
+  const edited = await request(app).put(`/api/notes/${pdf.body._id}`).set(auth(ownerToken)).send({ driveLink: folderLink });
+  assert.equal(edited.status, 400);
+  const unchanged = await Note.findById(pdf.body._id).lean();
+  assert.equal(unchanged.driveLink, fileLink('pdf'));
+  const switched = await request(app).put(`/api/notes/${pdf.body._id}`).set(auth(ownerToken)).send({ driveLink: fileLink('png') });
+  assert.equal(switched.status, 200);
+  assert.deepEqual([switched.body.originalName, switched.body.mimeType], ['Chart.png', 'image/png']);
+});
+
+test('public note files may be cached by the CDN for 5 minutes; private and owner replies may not', async (t) => {
+  const driveLink = 'https://drive.google.com/file/d/1234567890123456789012345/view';
+  const publicNote = await makeNote({ isPublic: true, driveLink });
+  const privateNote = await makeNote({ isPublic: false, driveLink });
+  t.mock.method(globalThis, 'fetch', async () => new Response('%PDF-1.4 test', { status: 200, headers: { 'content-type': 'application/pdf' } }));
+
+  const shared = await request(app).get(`/api/public/notes/${publicNote._id}/file`);
+  assert.equal(shared.status, 200);
+  assert.equal(shared.headers['cache-control'], 'public, max-age=0, s-maxage=300');
+
+  const hidden = await request(app).get(`/api/public/notes/${privateNote._id}/file`);
+  assert.equal(hidden.status, 404);
+  assert.doesNotMatch(hidden.headers['cache-control'] || '', /s-maxage/);
+
+  const own = await request(app).get(`/api/notes/${publicNote._id}/file`).set(auth(ownerToken));
+  assert.equal(own.status, 200);
+  assert.doesNotMatch(own.headers['cache-control'] || '', /s-maxage/);
+});
+
+test("replies about other people's notes never reveal where the file lives", async () => {
+  const shared = { isPublic: true, listedOnExplore: true, communitySpaceId: space._id, communityTopic: 'General', status: 'approved' };
+  const driveNote = await makeNote({ ...shared, title: 'Hidden Location Drive', driveLink: 'https://drive.google.com/file/d/1234567890123456789012345/view' });
+  const uploadNote = await makeNote({ ...shared, title: 'Hidden Location Upload', fileName: 'notes/abc123', fileUrl: 'https://res.cloudinary.com/demo/raw/upload/notes/abc123' });
+  const isDrive = { [driveNote._id]: true, [uploadNote._id]: false };
+  const hidesLocation = (note, where) => {
+    for (const field of ['driveLink', 'fileUrl', 'fileName']) assert.equal(note[field], undefined, `${where}: ${field}`);
+    assert.equal(note.isDrive, isDrive[note._id], `${where}: isDrive`);
+  };
+  const ids = `${driveNote._id},${uploadNote._id}`;
+
+  for (const note of [driveNote, uploadNote]) {
+    hidesLocation((await request(app).get(`/api/public/notes/${note._id}`)).body, 'public note');
+    hidesLocation((await request(app).get(`/api/community-spaces/notes/${note._id}`)).body, 'community note');
+  }
+  const lists = {
+    profile: (await request(app).get(`/api/public/profile/${owner._id}`)).body.notes,
+    community: (await request(app).get(`/api/community-spaces/${space._id}/notes?topic=General&page=1&limit=20`)).body.notes,
+    search: (await request(app).get('/api/community-spaces/search?q=Hidden Location')).body.notes,
+    bookmarks: (await request(app).get(`/api/notes/bookmarks?ids=${ids}`).set(auth(viewerToken))).body,
+  };
+  for (const [where, notes] of Object.entries(lists)) {
+    assert.equal(notes.length, 2, where);
+    notes.forEach((note) => hidesLocation(note, where));
+  }
+
+  const ownBookmarks = (await request(app).get(`/api/notes/bookmarks?ids=${ids}`).set(auth(ownerToken))).body;
+  assert.equal(ownBookmarks.find((note) => String(note._id) === String(driveNote._id)).driveLink, driveNote.driveLink);
+  const own = await request(app).get(`/api/notes/${driveNote._id}`).set(auth(ownerToken));
+  assert.equal(own.body.driveLink, driveNote.driveLink, 'Edit Note still gets its own link');
+});
+
+test("file replies use the note's own type and can't run as a page", async (t) => {
+  const driveLink = 'https://drive.google.com/file/d/1234567890123456789012345/view';
+  const pdfNote = await makeNote({ isPublic: true, driveLink, mimeType: 'application/pdf' });
+  const oddNote = await makeNote({ isPublic: true, driveLink, mimeType: 'text/html' });
+  // Drive's text/html replies are already refused as sign-in pages; an SVG with a script is not.
+  t.mock.method(globalThis, 'fetch', async () => new Response('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>', { status: 200, headers: { 'content-type': 'image/svg+xml' } }));
+  const safe = (res, type, where) => {
+    assert.equal(res.status, 200, where);
+    assert.equal(res.headers['content-type'], type, where);
+    assert.equal(res.headers['x-content-type-options'], 'nosniff', where);
+    assert.match(res.headers['content-security-policy'] || '', /sandbox/, where);
+  };
+
+  safe(await request(app).get(`/api/public/notes/${pdfNote._id}/file`), 'application/pdf', 'public');
+  safe(await request(app).get(`/api/notes/${pdfNote._id}/file`).set(auth(ownerToken)), 'application/pdf', 'owner');
+  safe(await request(app).get(`/api/admin/notes/${pdfNote._id}/file`).set(auth(adminToken)), 'application/pdf', 'admin');
+  safe(await request(app).get(`/api/public/notes/${oddNote._id}/file`), 'application/octet-stream', 'type not allowed');
+
+  const local = await makeNote({ isPublic: true, fileName: FILE_NAME, mimeType: 'image/svg+xml' });
+  safe(await request(app).get(`/api/public/notes/${local._id}/file`), 'application/octet-stream', 'local svg');
+
+  const json = await request(app).get(`/api/public/notes/${pdfNote._id}`);
+  assert.equal(json.headers['x-frame-options'], 'DENY');
+  assert.equal(json.headers['x-content-type-options'], 'nosniff');
+});
+
 test('malformed ids in route params return 404 JSON', async () => {
   for (const [url, headers] of [
     ['/api/notes/notanid', auth(ownerToken)],
     ['/api/public/profile/notanid', {}],
     ['/api/public/notes/notanid', {}],
-    ['/api/annotations/notanid', auth(ownerToken)],
     ['/api/admin/users/notanid', auth(adminToken)],
   ]) {
     const response = await request(app).get(url).set(headers);

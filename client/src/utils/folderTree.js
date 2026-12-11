@@ -73,40 +73,6 @@ export function buildFolderTree(folders) {
   return roots;
 }
 
-/** Return all folder options, including full paths and depth for indentation. */
-export function flattenFolderTreeForSelect(tree) {
-  const result = [];
-  const stack = (Array.isArray(tree) ? tree : [])
-    .slice()
-    .reverse()
-    .map((node) => ({ node, depth: 0, path: [] }));
-
-  while (stack.length) {
-    const { node, depth, path } = stack.pop();
-    const id = normalizeFolderId(node.folder?._id ?? node.folder?.id);
-    const name = node.folder?.name ?? '';
-    const nextPath = [...path, name];
-    result.push({ id, name, depth, path: nextPath });
-    (node.children || []).slice().reverse().forEach((child) => {
-      stack.push({ node: child, depth: depth + 1, path: nextPath });
-    });
-  }
-  return result;
-}
-
-/** Flatten a tree to folder records in stable depth-first display order. */
-export function getFoldersInTreeOrder(folders) {
-  const tree = buildFolderTree(folders);
-  const result = [];
-  const stack = tree.slice().reverse();
-  while (stack.length) {
-    const node = stack.pop();
-    result.push(node.folder);
-    (node.children || []).slice().reverse().forEach((child) => stack.push(child));
-  }
-  return result;
-}
-
 /** Return the root-to-folder path for a folder id. */
 export function getFolderPath(folders, folderId) {
   const byId = new Map(

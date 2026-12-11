@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, FileText, PlusCircle, Search, Users } from 'lucide-react';
 import CommunityIcon from './CommunityIcon';
 import GateNoteList from './GateNoteList';

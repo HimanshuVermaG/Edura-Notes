@@ -6,7 +6,7 @@ Current implementation reference. Start with [README](README.md) for setup, rout
 
 - Client: React 18, Vite 5, React Router 6, Bootstrap 5, lucide-react, react-pdf 10 and Recharts 3. Package manifests specify supported ranges; lockfiles record resolved installations.
 - Server: Node.js ES modules, Express, Mongoose, JWT, bcryptjs, google-auth-library, Multer and Cloudinary.
-- MongoDB stores users, folders, notes, Community spaces/categories, comments and annotations. Files use Cloudinary, linked Google Drive resources, or legacy local uploads.
+- MongoDB stores users, folders, notes, Community spaces/categories, plus legacy comments and annotations that no API creates any more. Files use Cloudinary, linked Google Drive resources, or legacy local uploads.
 - Inter is the body font; Plus Jakarta Sans is the display font. Theme variables and `[data-theme="dark"]` govern shared styles.
 - Frontend development defaults to localhost:5173; Express and Vite's API proxy default to localhost:5001. For localhost:3001, configure both server `PORT=3001` and client `VITE_API_URL=http://localhost:3001`; restart the affected processes. See [local setup](README.md#install--run).
 
@@ -25,12 +25,12 @@ Current implementation reference. Start with [README](README.md) for setup, rout
 | `client/src/styles/edura.css` | Shared theme and page styling |
 | `client/tests/` | Node test runner tests for client utilities |
 | `server/index.js` | Express setup, route mounting and MongoDB connection |
-| `server/routes/` | Auth, folders, notes, public reads, Community, annotations and admin handlers |
+| `server/routes/` | Auth, folders, notes, public reads, Community and admin handlers |
 | `server/lib/` | Shared visibility, folder structure, storage and file-provider helpers |
 | `server/models/` | Mongoose schemas and indexes |
-| `server/scripts/` | Seeds, stored-file size backfill and one-time vote data cleanup |
+| `server/scripts/` | Demo and admin user seeds |
 | `server/tests/` | API fixtures and utility tests |
-| `docs/` | Current guides and explicitly labeled historical proposals |
+| `docs/` | Current guides |
 
 ## Data and access rules
 
@@ -82,5 +82,3 @@ Single-note deletion moves to Trash. Restore clears the deletion timestamp. Perm
 Run `npm test` from client for utility tests and `npm run build` for a production bundle. Server `npm test` uses node:test and supertest; API tests launch disposable MongoDB fixtures and require `mongod` on PATH. Never substitute a live remote database for test fixtures.
 
 Client build output may warn about large chunks; a warning is not a failed build. Recharts remains in use for admin charts. This documentation refresh does not claim a newly executed build or test run.
-
-Storage backfill and vote data cleanup commands are documented in [README scripts](README.md#scripts). Review dry-run output before any apply operation. Documentation does not establish the migration state of any deployed database.

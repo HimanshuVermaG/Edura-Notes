@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   buildFolderTree,
-  flattenFolderTreeForSelect,
   getFolderIdAndDescendantIds,
   getFolderPath,
-  getFoldersInTreeOrder,
 } from '../src/utils/folderTree.js';
+
+// Every folder id in a built tree, depth-first.
+function treeIds(nodes) {
+  return nodes.flatMap((node) => [node.folder._id, ...treeIds(node.children || [])]);
+}
 
 const folders = [
   { _id: 'root', name: 'Projects', parentId: null },
@@ -19,17 +22,12 @@ const folders = [
 
 test('folder tree helpers include every nesting level and preserve full paths', () => {
   const tree = buildFolderTree(folders);
-  const options = flattenFolderTreeForSelect(tree);
-  const deepestOption = options.find((option) => option.id === 'deepest');
 
-  assert.equal(options.length, folders.length);
-  assert.equal(deepestOption.depth, 4);
-  assert.deepEqual(deepestOption.path, ['Projects', '2026', 'Research', 'Sources', 'Papers']);
-  assert.deepEqual(getFolderPath(folders, 'deepest').map((folder) => folder.name), deepestOption.path);
+  assert.equal(treeIds(tree).length, folders.length);
+  assert.deepEqual(getFolderPath(folders, 'deepest').map((folder) => folder.name), ['Projects', '2026', 'Research', 'Sources', 'Papers']);
   assert.deepEqual(getFolderIdAndDescendantIds(tree, 'child'), [
     'child', 'grandchild', 'great-grandchild', 'deepest',
   ]);
-  assert.equal(getFoldersInTreeOrder(folders).length, folders.length);
 });
 
 test('malformed parent cycles and missing parents do not hide folders or hang tree traversal', () => {
@@ -38,10 +36,8 @@ test('malformed parent cycles and missing parents do not hide folders or hang tr
     { _id: 'cycle-b', name: 'Cycle B', parentId: 'cycle-a' },
     { _id: 'orphan', name: 'Orphan', parentId: 'missing-parent' },
   ];
-  const tree = buildFolderTree(malformed);
-  const options = flattenFolderTreeForSelect(tree);
+  const ids = treeIds(buildFolderTree(malformed));
 
-  assert.equal(options.length, malformed.length);
-  assert.equal(new Set(options.map((option) => option.id)).size, malformed.length);
-  assert.deepEqual(getFoldersInTreeOrder(malformed).map((folder) => folder._id).sort(), ['cycle-a', 'cycle-b', 'orphan']);
+  assert.equal(ids.length, malformed.length);
+  assert.equal(new Set(ids).size, malformed.length);
 });

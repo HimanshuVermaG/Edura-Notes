@@ -49,10 +49,6 @@ The project is a full-stack web application with the following stack:
 - **SecureNoteViewerLazy** – Lazy-loaded wrapper used on full-screen, admin, and community note view.
 - **FullScreenPdfView** / **AdminNoteView** / **PublicNoteView** / **SecureNoteModal** (Community) – Full-screen or modal layout (toolbar, zoom) that embeds the secure viewer.
 
-### Not yet wired up: sticky-note annotations
-
-A full `Annotation` model and CRUD API exist (`server/models/Annotation.js`, `server/routes/annotationRoutes.js` — `GET/POST/PUT/DELETE /api/annotations`, scoped per-note **and** per-user) for positioning colored sticky-note-style comments at `x`/`y` coordinates on a given PDF page. **No frontend component currently renders or creates them** — `SecureNoteViewer` has no annotation layer beyond PDF.js's own (unrelated) built-in annotation layer. Treat this as a backend-only, unfinished feature rather than a shipped one.
-
 ---
 
 ## 3. Security Features Applied While Viewing Files

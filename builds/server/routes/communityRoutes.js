@@ -2,17 +2,16 @@ import express from 'express';
 import mongoose from 'mongoose';
 import CommunitySpace from '../models/CommunitySpace.js';
 import Note from '../models/Note.js';
-import Comment from '../models/Comment.js';
 import { authMiddleware, optionalAuthMiddleware } from '../middleware/authMiddleware.js';
-import { approvedCommunityNoteFilter } from '../lib/noteVisibility.js';
+import { approvedCommunityNoteFilter, toPublicNote } from '../lib/noteVisibility.js';
 import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
 
 const router = express.Router();
 router.param('noteId', rejectInvalidObjectId);
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 50;
-const COMMENT_PAGE_SIZE = 30;
-const NOTE_CARD_FIELDS = '_id title description userId createdAt updatedAt size mimeType fileName originalName communitySpaceId communityTopic';
+// driveLink is read only to set isDrive; toPublicNote drops it before replying.
+const NOTE_CARD_FIELDS = '_id title description userId createdAt updatedAt size mimeType driveLink originalName communitySpaceId communityTopic';
 
 function topicSummary(space, countRows) {
   const configuredTopics = space.topics || [];
@@ -42,22 +41,6 @@ function parsePositiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < 1) return null;
   return Math.min(parsed, maximum);
-}
-
-function commentCursor(comment) {
-  return Buffer.from(JSON.stringify([comment.createdAt.toISOString(), String(comment._id)])).toString('base64url');
-}
-
-function parseCommentCursor(value) {
-  if (!value) return null;
-  try {
-    const [createdAtValue, id] = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
-    const createdAt = new Date(createdAtValue);
-    if (!Number.isFinite(createdAt.getTime()) || !mongoose.Types.ObjectId.isValid(id)) return undefined;
-    return { createdAt, id: new mongoose.Types.ObjectId(id) };
-  } catch {
-    return undefined;
-  }
 }
 
 // GET /api/community-spaces - lightweight space and topic counts only.
@@ -140,7 +123,7 @@ router.get('/search', optionalAuthMiddleware, async (req, res) => {
       .skip((page - 1) * limit)
       .limit(limit)
       .lean();
-    res.json({ notes, page, limit, total, totalPages });
+    res.json({ notes: notes.map(toPublicNote), page, limit, total, totalPages });
   } catch (err) {
     console.error('[communityRoutes] GET /search error:', err);
     res.status(500).json({ message: 'Failed to search community notes' });
@@ -180,7 +163,7 @@ router.get('/:spaceId/notes', optionalAuthMiddleware, async (req, res) => {
       .lean();
 
     res.json({
-      notes: pageNotes,
+      notes: pageNotes.map(toPublicNote),
       page,
       limit,
       total,
@@ -200,7 +183,7 @@ router.get('/notes/:noteId', optionalAuthMiddleware, async (req, res) => {
       .populate('userId', 'name picture')
       .lean();
     if (!note) return res.status(404).json({ message: 'Community note not found' });
-    res.json(note);
+    res.json(toPublicNote(note));
   } catch (err) {
     console.error('[communityRoutes] GET /notes/:noteId error:', err);
     res.status(404).json({ message: 'Community note not found' });
@@ -266,82 +249,6 @@ router.post('/:id/toggle-join', authMiddleware, async (req, res) => {
   } catch (err) {
     console.error('[communityRoutes] /toggle-join error:', err);
     res.status(500).json({ message: 'Failed to toggle join status' });
-  }
-});
-
-// GET /api/community-spaces/notes/:noteId/comments?before=<cursor>&limit=30
-router.get('/notes/:noteId/comments', async (req, res) => {
-  try {
-    if (!mongoose.Types.ObjectId.isValid(req.params.noteId)) return res.status(404).json({ message: 'Community note not found' });
-    const note = await Note.findOne(approvedCommunityNoteFilter({ _id: req.params.noteId })).select('_id').lean();
-    if (!note) return res.status(404).json({ message: 'Community note not found' });
-
-    const limit = parsePositiveInteger(req.query.limit, COMMENT_PAGE_SIZE, COMMENT_PAGE_SIZE);
-    const cursor = parseCommentCursor(req.query.before);
-    if (!limit || cursor === undefined) return res.status(400).json({ message: 'Invalid comment pagination parameters' });
-
-    const filter = { noteId: note._id };
-    if (cursor) {
-      filter.$or = [
-        { createdAt: { $lt: cursor.createdAt } },
-        { createdAt: cursor.createdAt, _id: { $lt: cursor.id } },
-      ];
-    }
-    const found = await Comment.find(filter)
-      .populate('userId', 'name picture')
-      .sort({ createdAt: -1, _id: -1 })
-      .limit(limit + 1)
-      .lean();
-    const hasMore = found.length > limit;
-    const descendingPage = found.slice(0, limit);
-    const oldest = descendingPage[descendingPage.length - 1];
-    res.json({
-      items: descendingPage.reverse(),
-      hasMore,
-      nextCursor: hasMore && oldest ? commentCursor(oldest) : null,
-    });
-  } catch (err) {
-    console.error('[communityRoutes] /notes/:noteId/comments error:', err);
-    res.status(500).json({ message: 'Failed to load comments' });
-  }
-});
-
-// POST /api/community-spaces/notes/:noteId/comments - Add a comment
-router.post('/notes/:noteId/comments', authMiddleware, async (req, res) => {
-  try {
-    const { text } = req.body;
-    if (typeof text !== 'string' || !text.trim()) return res.status(400).json({ message: 'Comment text is required' });
-    if (!mongoose.Types.ObjectId.isValid(req.params.noteId)) return res.status(404).json({ message: 'Community note not found' });
-
-    const note = await Note.findOne(approvedCommunityNoteFilter({ _id: req.params.noteId })).select('_id');
-    if (!note) return res.status(404).json({ message: 'Community note not found' });
-
-    const comment = await Comment.create({ noteId: note._id, userId: req.user._id, text: text.trim() });
-    const populatedComment = await Comment.findById(comment._id).populate('userId', 'name picture').lean();
-    res.status(201).json(populatedComment);
-  } catch (err) {
-    console.error('[communityRoutes] POST /notes/:noteId/comments error:', err);
-    res.status(500).json({ message: 'Failed to add comment' });
-  }
-});
-
-// DELETE /api/community-spaces/comments/:id - Delete a comment
-router.delete('/comments/:id', authMiddleware, async (req, res) => {
-  try {
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(404).json({ message: 'Comment not found' });
-    const comment = await Comment.findById(req.params.id);
-    if (!comment) return res.status(404).json({ message: 'Comment not found' });
-    const note = await Note.findOne(approvedCommunityNoteFilter({ _id: comment.noteId })).select('_id');
-    if (!note) return res.status(404).json({ message: 'Community note not found' });
-    if (String(comment.userId) !== String(req.user._id) && req.user.role !== 'admin') {
-      return res.status(403).json({ message: 'Not authorized to delete this comment' });
-    }
-
-    await Comment.deleteOne({ _id: comment._id });
-    res.json({ message: 'Comment deleted' });
-  } catch (err) {
-    console.error('[communityRoutes] DELETE /comments/:id error:', err);
-    res.status(500).json({ message: 'Failed to delete comment' });
   }
 });
 

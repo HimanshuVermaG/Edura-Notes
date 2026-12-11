@@ -1,4 +1,4 @@
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { NavLink, useNavigate } from 'react-router-dom';
 import { Moon, Sun } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import useDarkMode from '../../hooks/useDarkMode';

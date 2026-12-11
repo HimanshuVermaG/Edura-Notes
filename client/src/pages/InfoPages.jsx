@@ -30,7 +30,7 @@ export function Privacy() {
       <ul>
         <li><strong>Your account:</strong> name and email. If you sign up with a password, we store only a hashed version of it. If you sign in with Google, we store your Google account ID, name, email and profile picture.</li>
         <li><strong>Your notes:</strong> files you upload (PDFs and images, kept with our file host Cloudinary), Google Drive links you add (the file itself stays in your Drive), and each note&apos;s title, description and folder.</li>
-        <li><strong>Community activity:</strong> notes you contribute, comments you post, spaces you join, and annotations you add to notes.</li>
+        <li><strong>Community activity:</strong> notes you contribute and spaces you join.</li>
         <li><strong>Note views:</strong> when someone opens a public or Community note, we add one to its view count (at most once a day per person) and to the owner&apos;s daily total shown on their profile. For visitors who aren&apos;t signed in we keep a one-way hash of their IP address and browser for 2 days, only to avoid counting the same visit twice; it can&apos;t be turned back into the IP address. We don&apos;t record who viewed a note.</li>
         <li><strong>Usage analytics:</strong> the site loads Google Tag Manager, which can load Google analytics tools. These may set cookies and record pages visited, device and browser type.</li>
       </ul>
@@ -123,6 +123,10 @@ const FAQ = [
   {
     q: "Why won't my Google Drive file open?",
     a: <>In Google Drive, open the file&apos;s Share settings and set General access to <strong>Anyone with the link</strong>. Files shared only with specific people can&apos;t be shown here.</>,
+  },
+  {
+    q: 'Can I add a whole Google Drive folder?',
+    a: <>Yes. Share the folder in Drive with <strong>Anyone with the link</strong>, press <strong>Upload</strong>, choose <strong>Google Drive link</strong> and paste the folder&apos;s link. Its PDFs and images are listed, including those in sub-folders, and are added as notes in the same folder structure. Google Docs, Sheets and Slides can&apos;t be added; download them as PDF first. The files stay in your Drive and don&apos;t use your storage.</>,
   },
   {
     q: 'How much can I store?',

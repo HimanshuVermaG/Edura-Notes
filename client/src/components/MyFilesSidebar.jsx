@@ -22,7 +22,7 @@ export default function MyFilesSidebar({
   const percent = storageReady ? getStoragePercent(usedBytes, limitBytes) : 0;
 
   return (
-    <WorkspaceSidebar className="myfiles-sidebar" ariaLabel="My Files and Community navigation" footer={(
+    <WorkspaceSidebar className="myfiles-sidebar" ariaLabel="My Files navigation" footer={(
       <>
         <section className="myfiles-storage" aria-label="Storage usage">
           <div className="myfiles-storage-heading">

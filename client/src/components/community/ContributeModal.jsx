@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { X, Upload, FileText, Loader2 } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { X, Upload, Loader2 } from 'lucide-react';
 import { api } from '../../api/client';
 
 export default function ContributeModal({ isOpen, onClose, selectedSubject, onContributed }) {

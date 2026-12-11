@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, ChevronRight, FileText, Search, Users } from 'lucide-react';
 import CommunityIcon from './CommunityIcon';

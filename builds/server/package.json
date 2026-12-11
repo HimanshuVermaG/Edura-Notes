@@ -9,9 +9,7 @@
     "dev": "node --watch index.js",
     "test": "node --test tests/*.test.js",
     "seed:demo": "node scripts/seedDemoUser.js",
-    "seed:admin": "node scripts/seedAdminUser.js",
-    "backfill:storage": "node scripts/backfillNoteSizes.js",
-    "remove:community-votes": "node scripts/removeCommunityVotes.js"
+    "seed:admin": "node scripts/seedAdminUser.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
