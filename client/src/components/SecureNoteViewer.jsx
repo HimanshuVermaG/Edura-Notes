@@ -91,6 +91,7 @@ export default function SecureNoteViewer({ noteId, publicNoteId, adminNoteId, pd
   const [loading, setLoading] = useState(!!fileId && !pdfBlobUrl);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [error, setError] = useState(null);
+  const [retryCount, setRetryCount] = useState(0);
   const createdUrlRef = useRef(null);
   
   const { isAuthenticated } = useAuth();
@@ -141,7 +142,7 @@ export default function SecureNoteViewer({ noteId, publicNoteId, adminNoteId, pd
         createdUrlRef.current = null;
       }
     };
-  }, [noteId, publicNoteId, adminNoteId, pdfBlobUrl]);
+  }, [noteId, publicNoteId, adminNoteId, pdfBlobUrl, retryCount]);
 
   useEffect(() => {
     return () => {
@@ -205,8 +206,14 @@ export default function SecureNoteViewer({ noteId, publicNoteId, adminNoteId, pd
 
   if (error) {
     return (
-      <div className={`secure-note-viewer p-4 text-danger d-flex align-items-center justify-content-center ${fullScreen ? 'secure-note-viewer-fullscreen' : ''}`} style={fullScreen ? { flex: 1, minHeight: 0 } : { minHeight: 480 }}>
-        {error}
+      <div role="alert" className={`secure-note-viewer p-4 d-flex flex-column align-items-center justify-content-center text-center gap-2 ${fullScreen ? 'secure-note-viewer-fullscreen text-light' : ''}`} style={fullScreen ? { flex: 1, minHeight: 0 } : { minHeight: 480 }}>
+        <p className="fw-semibold mb-0">This file couldn't be loaded.</p>
+        <p className={`small mb-1 ${fullScreen ? 'text-white-50' : 'text-muted'}`}>{error}</p>
+        {fileId && !pdfBlobUrl && (
+          <button type="button" className="btn btn-sm btn-edura px-3" onClick={() => setRetryCount((n) => n + 1)}>
+            Try again
+          </button>
+        )}
       </div>
     );
   }

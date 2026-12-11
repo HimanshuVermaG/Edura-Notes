@@ -2,6 +2,7 @@ import { FileText, Folder, Star, Trash2, RotateCcw, ExternalLink, Pencil } from 
 import { Link } from 'react-router-dom';
 import { getFolderPath, normalizeFolderId } from '../utils/folderTree';
 import { formatBytes } from '../utils/storage';
+import { contributionStatus } from '../utils/noteStatus';
 
 function formatDate(value) {
   if (!value) return '—';
@@ -87,6 +88,7 @@ export default function DriveFileTable({
                 ? note.deletedAt
                 : note.updatedAt || note.createdAt;
             const target = noteViewPath(note, currentUserId);
+            const status = isOwner ? contributionStatus(note) : null;
             const title = note.title || note.originalName || 'Untitled note';
             const saved = bookmarkedIds.has(String(note._id));
             return (
@@ -107,6 +109,7 @@ export default function DriveFileTable({
                         <span className="drive-file-name">{title}</span>
                         {note.originalName && note.originalName !== title && <small>{note.originalName}</small>}
                         {showLocations && <small className="drive-file-location">{location}</small>}
+                        {status && <span className={`note-status-badge note-status-${status.tone}`} title={`${status.text}. ${status.hint}`}>{status.text}</span>}
                       </span>
                     </Link>
                   )}

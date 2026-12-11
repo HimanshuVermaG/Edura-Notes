@@ -42,10 +42,10 @@ export default function MyFilesSidebar({
               >
                 <span style={{ width: `${percent}%` }} />
               </div>
-              <p className="myfiles-storage-copy">
+              <p className="myfiles-storage-copy myfiles-storage-usage">
                 {formatBytes(usedBytes)} of {formatBytes(limitBytes)} used
               </p>
-              <p className="myfiles-storage-copy">App storage only; Drive links are excluded.</p>
+              <p className="myfiles-storage-copy myfiles-storage-note">App storage only; Drive links are excluded.</p>
               {unmeasuredCount > 0 && (
                 <p className="myfiles-storage-copy" role="status">
                   {unmeasuredCount} file size{unmeasuredCount === 1 ? '' : 's'} unavailable
@@ -63,7 +63,7 @@ export default function MyFilesSidebar({
           aria-current={currentView === 'manage' ? 'page' : undefined}
         >
           <Upload size={18} strokeWidth={2} aria-hidden="true" />
-          <span>Manage &amp; Upload</span>
+          <span>Upload</span>
         </Link>
       </>
     )}>

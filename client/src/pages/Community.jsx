@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 
 import GateHomepageGrid from '../components/community/GateHomepageGrid';
 import GateCommunityDetail from '../components/community/GateCommunityDetail';
@@ -22,6 +23,9 @@ export default function Community() {
   });
 
   const { user } = useAuth();
+  const { addToast } = useToast();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const [spaces, setSpaces] = useState([]);
   const [topContributors, setTopContributors] = useState([]);
@@ -130,11 +134,12 @@ export default function Community() {
       .catch((error) => {
         if (!active) return;
         console.error('Could not open Community note:', error);
+        addToast(error.status === 404 ? 'This note is no longer available.' : (error.message || "This note couldn't be opened."), 'error');
         setSelectedNote(null);
         setSearchParams((current) => updateCommunitySearchParams(current, { clearNote: true }), { replace: true });
       });
     return () => { active = false; };
-  }, [noteId, setSearchParams]);
+  }, [noteId, setSearchParams, addToast]);
 
   const refreshCommunity = useCallback(async () => {
     await fetchSpaces({ showLoading: false });
@@ -142,6 +147,11 @@ export default function Community() {
   }, [fetchSpaces]);
 
   const toggleJoinSpace = useCallback(async (targetSpaceId) => {
+    if (!user) {
+      // Joining needs an account: send guests to sign in, then back here.
+      navigate('/signin', { state: { from: { pathname: `${location.pathname}${location.search}` } } });
+      return;
+    }
     const currentlyJoined = joinedSpaces.includes(targetSpaceId);
     const nextJoined = currentlyJoined
       ? joinedSpaces.filter((id) => id !== targetSpaceId)
@@ -167,11 +177,12 @@ export default function Community() {
       });
     } catch (error) {
       console.error('Could not update Community membership:', error);
+      addToast(error.message || "Couldn't update your membership. Try again.", 'error');
       setSpaces(previousSpaces);
       setJoinedSpaces(joinedSpaces);
       localStorage.setItem(joinedSpacesKey, JSON.stringify(joinedSpaces));
     }
-  }, [joinedSpaces, joinedSpacesKey, spaces]);
+  }, [joinedSpaces, joinedSpacesKey, spaces, user, navigate, location.pathname, location.search, addToast]);
 
   const updateUrl = useCallback((updates) => {
     setSearchParams((current) => updateCommunitySearchParams(current, updates));
@@ -269,7 +280,7 @@ export default function Community() {
               onBack={handleBackToGrid}
               isJoined={joinedSpaces.includes(selectedSubject.id)}
               toggleJoinSpace={toggleJoinSpace}
-              onContribute={() => setContributeModalOpen(true)}
+              onContribute={() => user && setContributeModalOpen(true)}
               bookmarks={bookmarks}
               toggleBookmark={toggleBookmark}
               handleSelectNote={handleSelectNote}

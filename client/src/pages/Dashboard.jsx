@@ -3,8 +3,10 @@ import { Link, useSearchParams } from 'react-router-dom';
 import Layout from '../components/Layout';
 import MyFilesSidebar from '../components/MyFilesSidebar';
 import DriveFileTable from '../components/DriveFileTable';
+import TableSkeleton from '../components/TableSkeleton';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { loadErrorMessage } from '../utils/loadError';
 import { api } from '../api/client';
 import useBookmarks from '../hooks/useBookmarks';
 import { getFolderPath, normalizeFolderId } from '../utils/folderTree';
@@ -45,6 +47,7 @@ export default function Dashboard() {
   const [unmeasuredCount, setUnmeasuredCount] = useState(0);
   const [storageUnavailable, setStorageUnavailable] = useState(false);
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [loadError, setLoadError] = useState('');
   const loadSequence = useRef(0);
   const { bookmarkIds, bookmarkedIds, toggleBookmark } = useBookmarks(user?._id);
   const bookmarkKey = currentView === 'bookmarks' ? bookmarkIds.join(',') : '';
@@ -74,6 +77,32 @@ export default function Dashboard() {
 
   const refreshData = useCallback(() => setRefreshVersion((value) => value + 1), []);
 
+  // Getting-started card: My Files root only, until dismissed or the first note exists.
+  const isRootView = currentView === 'files' && !currentFolderId && !searchQuery.trim();
+  const welcomeKey = `nh-welcome-done-${user?._id || ''}`;
+  const [welcomeHidden, setWelcomeHidden] = useState(false);
+  const [hasNotes, setHasNotes] = useState(true);
+  const welcomeDone = welcomeHidden || localStorage.getItem(welcomeKey) === '1';
+
+  const dismissWelcome = () => {
+    localStorage.setItem(welcomeKey, '1');
+    setWelcomeHidden(true);
+  };
+
+  useEffect(() => {
+    if (!isRootView || welcomeDone || !user?._id) return undefined;
+    let cancelled = false;
+    api('/notes?limit=1')
+      .then((response) => {
+        if (cancelled) return;
+        const any = (response?.total ?? 0) > 0;
+        if (any) localStorage.setItem(welcomeKey, '1');
+        setHasNotes(any);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isRootView, welcomeDone, welcomeKey, user?._id, refreshVersion]);
+
   useEffect(() => {
     setSearchQuery('');
     setSearchInput('');
@@ -87,6 +116,7 @@ export default function Dashboard() {
 
     async function loadData() {
       setLoading(true);
+      setLoadError('');
       try {
         const [folderList, storageResult] = await Promise.all([
           api('/folders'),
@@ -151,9 +181,7 @@ export default function Dashboard() {
         setNotes([]);
         setNotesTotal(0);
         setTrashCount(0);
-        if (currentView !== 'files' || searchQuery.trim()) {
-          addToast(error.message || 'Could not load files', 'error');
-        }
+        setLoadError(loadErrorMessage(error, 'This folder no longer exists.'));
       } finally {
         if (isCurrent()) setLoading(false);
       }
@@ -161,7 +189,7 @@ export default function Dashboard() {
 
     loadData();
     return () => { cancelled = true; };
-  }, [currentView, currentFolderId, notesUrl, bookmarkKey, bookmarkIds, searchQuery, page, pageSize, refreshVersion, addToast]);
+  }, [currentView, currentFolderId, notesUrl, bookmarkKey, bookmarkIds, searchQuery, page, pageSize, refreshVersion]);
 
   useEffect(() => {
     if (loading || !currentFolderId || folders.some((folder) => String(folder._id) === currentFolderId)) return;
@@ -220,12 +248,14 @@ export default function Dashboard() {
           ? 'All Notes'
           : null;
 
+  // Trash is reversible, so delete straight away and offer Undo instead of a confirm.
   const handleSoftDelete = async (note) => {
-    if (!window.confirm(`Move “${note.title || 'this note'}” to Trash?`)) return;
     try {
       await api(`/notes/${note._id}`, { method: 'DELETE' });
-      addToast('Note moved to Trash', 'success');
       refreshData();
+      addToast(`Moved “${note.title || 'note'}” to Trash`, 'success', {
+        action: { label: 'Undo', onClick: () => handleRestore(note) },
+      });
     } catch (error) {
       addToast(error.message || 'Could not move note to Trash', 'error');
     }
@@ -347,8 +377,28 @@ export default function Dashboard() {
             {currentView === 'trash' && <p className="drive-view-hint">Items in Trash are permanently deleted after 30 days.</p>}
           </div>
 
+          {isRootView && !welcomeDone && !hasNotes && !loading && !loadError && (
+            <section className="welcome-card" aria-labelledby="welcome-card-title">
+              <div className="welcome-card-head">
+                <h2 id="welcome-card-title" className="welcome-card-title">Get started</h2>
+                <button type="button" className="btn btn-sm btn-link welcome-card-dismiss" onClick={dismissWelcome}>Dismiss</button>
+              </div>
+              <ol className="welcome-steps">
+                <li><Link to={managePath}>Upload your first note</Link><span>A PDF, an image or a Google Drive link.</span></li>
+                <li><Link to={managePath}>Make a folder</Link><span>Group notes by subject or semester.</span></li>
+                <li><Link to="/community">Join a Community space</Link><span>Find notes other students shared, and share yours.</span></li>
+              </ol>
+            </section>
+          )}
+
           {loading ? (
-            <div className="text-center py-5"><div className="spinner-border text-primary" role="status"><span className="visually-hidden">Loading files…</span></div></div>
+            <TableSkeleton headers={['Name', 'Owner', 'Date', 'File size', '']} label="Loading files…" />
+          ) : loadError ? (
+            <div className="drive-empty-state" role="alert">
+              <p>Your files couldn't be loaded.</p>
+              <span>{loadError}</span>
+              <button type="button" className="btn btn-edura btn-sm mt-3" onClick={refreshData}>Try again</button>
+            </div>
           ) : (matchingFolders.length > 0 || notes.length > 0) ? (
             <>
               <DriveFileTable
@@ -392,9 +442,9 @@ export default function Dashboard() {
               ) : currentView === 'trash' ? (
                 <><p>Trash is empty.</p><span>Deleted notes stay here for up to 30 days.</span></>
               ) : currentFolderId ? (
-                <><p>This folder is empty.</p><span>Create a folder or upload a note from Manage &amp; Upload.</span><Link to={managePath} className="btn btn-edura btn-sm mt-3">Manage &amp; Upload</Link></>
+                <><p>This folder is empty.</p><span>Create a folder or upload a note.</span><Link to={managePath} className="btn btn-edura btn-sm mt-3">Upload</Link></>
               ) : (
-                <><p>Your Root and Uncategorized folders are ready.</p><span>Open either folder to browse its contents, or upload a note.</span><Link to={managePath} className="btn btn-edura btn-sm mt-3">Manage &amp; Upload</Link></>
+                <><p>Your Root and Uncategorized folders are ready.</p><span>Open either folder to browse its contents, or upload a note.</span><Link to={managePath} className="btn btn-edura btn-sm mt-3">Upload</Link></>
               )}
             </div>
           )}

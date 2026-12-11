@@ -1,9 +1,12 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Moon, Sun } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import useDarkMode from '../../hooks/useDarkMode';
 
 export default function AdminLayout({ children }) {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
+  const [dark, setDark] = useDarkMode();
 
   const handleLogout = () => {
     signOut();
@@ -30,7 +33,18 @@ export default function AdminLayout({ children }) {
       <div className="admin-main">
         <header className="admin-topbar">
           <span className="admin-topbar-title">Admin Panel</span>
-          <span className="admin-topbar-user">{user?.name || user?.email}</span>
+          <div className="d-flex align-items-center gap-3">
+            <button
+              type="button"
+              className="edura-dark-toggle"
+              onClick={() => setDark((d) => !d)}
+              title={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-label="Toggle dark mode"
+            >
+              {dark ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
+            </button>
+            <span className="admin-topbar-user">{user?.name || user?.email}</span>
+          </div>
         </header>
         <main className="admin-content">
           {children}

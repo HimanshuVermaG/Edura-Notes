@@ -5,6 +5,7 @@ import { api } from '../../api/client';
 import SecureNoteViewerLazy from '../../components/SecureNoteViewerLazy';
 import ErrorBoundary from '../../components/ErrorBoundary';
 import { useSeo } from '../../utils/seo';
+import { loadErrorMessage } from '../../utils/loadError';
 
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 3;
@@ -37,7 +38,7 @@ export default function AdminNoteView() {
     }
     api(`/admin/notes/${noteId}`)
       .then(setNote)
-      .catch(() => setError('Note not found'))
+      .catch((err) => setError(loadErrorMessage(err, 'Note not found')))
       .finally(() => setLoading(false));
   }, [noteId]);
 

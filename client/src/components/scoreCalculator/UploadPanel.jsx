@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
+import { FileText, KeyRound } from 'lucide-react';
 
-function Dropzone({ id, label, hint, fileName, error, dragging, onDrag, onFile }) {
+function Dropzone({ id, icon: Icon, label, hint, fileName, error, dragging, onDrag, onFile }) {
   const inputRef = useRef(null);
 
   const handleDrop = (e) => {
@@ -24,7 +25,7 @@ function Dropzone({ id, label, hint, fileName, error, dragging, onDrag, onFile }
         accept=".html,.htm,.mht,.mhtml"
         onChange={(e) => e.target.files[0] && onFile(e.target.files[0])}
       />
-      <div className="fw-semibold small mb-1" style={{ color: 'var(--edura-text)' }}>{label}</div>
+      <div className="fw-semibold small mb-1 d-inline-flex align-items-center gap-1" style={{ color: 'var(--edura-text)' }}>{Icon && <Icon size={16} aria-hidden="true" />}{label}</div>
       <div className="small" style={{ color: 'var(--edura-text-muted)' }}>{hint}</div>
       {fileName && <div className={`sc-dropzone-filename${error ? ' sc-err' : ''}`}>{error ? 'Could not read file' : `✓ ${fileName}`}</div>}
     </div>
@@ -93,7 +94,8 @@ export default function UploadPanel({ onCalculate, onReset, error }) {
           <Dropzone
             key={`response-${resetKey}`}
             id="sc-file-response"
-            label="📄 Response Sheet"
+            icon={FileText}
+            label="Response Sheet"
             hint="Click or drag your saved Response Sheet .html or .mht file here"
             fileName={responseName}
             error={responseError}
@@ -106,7 +108,8 @@ export default function UploadPanel({ onCalculate, onReset, error }) {
           <Dropzone
             key={`key-${resetKey}`}
             id="sc-file-key"
-            label="🔑 Answer Key"
+            icon={KeyRound}
+            label="Answer Key"
             hint="Click or drag your saved (Final/Challenge) Answer Key .html or .mht file here"
             fileName={keyName}
             error={keyError}

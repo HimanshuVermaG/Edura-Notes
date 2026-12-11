@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import {
   communityFeedUrl,
   communityPageNumbers,
-  optimisticCommunityVote,
   updateCommunitySearchParams,
 } from '../src/utils/communityFeed.js';
 
@@ -31,9 +30,4 @@ test('topic and page navigation reset or preserve URL state intentionally', () =
 test('Community pagination renders a bounded page window for large feeds', () => {
   assert.deepEqual(communityPageNumbers(1, 1), [1]);
   assert.deepEqual(communityPageNumbers(50, 1000000), [1, 48, 49, 50, 51, 52, 1000000]);
-});
-
-test('optimistic vote changes use only the difference from the previous vote', () => {
-  assert.deepEqual(optimisticCommunityVote(8, 1, -1), { score: 6, userVote: -1 });
-  assert.deepEqual(optimisticCommunityVote(-2, -1, 0), { score: -1, userVote: 0 });
 });

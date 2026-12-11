@@ -1,5 +1,7 @@
 # Edura Notes
 
+Current implementation guide. See [Project Architecture](PROJECT.md), [Frontend Design](FRONTEND_DESIGN.md), [Technology and Viewer](TECHNOLOGY_AND_VIEWER.md), and [Hosting](hosting.md). Earlier proposals are labeled historical.
+
 A full-stack notes app where users sign in with Google (or email/password), organize notes in folders, upload PDFs and images (or link a Google Drive file) up to 10 MB, and view them in a secure viewer (no copy/print). Users can join subject-based **Community** spaces to share and discover notes, use a built-in **UGC NET Score Calculator**, and browse public profiles. Admins manage users, storage, community spaces/categories, pending community contributions, and what appears on public profiles.
 
 ---
@@ -41,13 +43,13 @@ A full-stack notes app where users sign in with Google (or email/password), orga
 
 - **Google or email sign-in** – JWT-based session; `ADMIN_EMAIL` auto-promotes a matching account to admin on any sign-in method.
 - **My Files (signed-in home)** – A Drive-style workspace with a persistent sidebar for My Files, Recent, Bookmarks, Trash, storage usage, and Manage & Upload. Browse Root and Uncategorized as sibling top-level folders, follow nested folder breadcrumbs, search globally, and view folders and notes in a table.
-- **Recent, Bookmarks, and Trash** – Recent sorts active notes by original upload time; Bookmarks combines personal and accessible Community notes using browser-local, per-user bookmark storage; Trash supports restore, permanent deletion, and emptying, with automatic purge after 30 days.
+- **Recent, Bookmarks, and Trash** – Recent sorts active notes by original upload time; Bookmarks combines personal and accessible Community notes using browser-local, per-user bookmark storage; Trash supports restore, permanent deletion, and emptying, with purge of entries older than 30 days when Trash is fetched.
 - **Manage & Upload** – Upload PDF/images (max 10 MB) or attach a **Google Drive link** instead of a file; browse nested folders, create/rename/move folders, and manage notes; set public/private; bulk move/delete/visibility actions. The page keeps its detailed storage display and upload-limit warning without the My Files navigation sidebar.
-- **Folders** – Nested parent/child folders with no fixed depth cap. Each user has a permanent top-level `Root` directory and a separate top-level `Uncategorized` folder. New folders default under `Root`; uploads without a selected destination go to `Uncategorized`. The My Files sidebar follows the open folder with breadcrumbs and immediate child folders.
+- **Folders** – Nested parent/child folders with no fixed depth cap. Each user has a permanent top-level `Root` directory and a separate top-level `Uncategorized` folder. New folders default under `Root`; uploads without a selected destination go to `Uncategorized`. The main file area follows the open folder with breadcrumbs and immediate child folders; the sidebar provides workspace/view navigation.
 - **Secure note viewer** – PDF/images in-app; no copy, no print, no drag; lazy-loaded PDF pages; PDF.js worker served from app origin.
-- **Community** – Subject-based spaces (e.g. by topic/category) that users can join/leave; browse notes grouped by topic; **contribute** an existing personal note to a space (goes to `pending` review) or **remove** it back to personal-only; upvote/downvote and comment on community notes; Top Contributors leaderboard.
+- **Community** – Subject-based spaces (e.g. by topic/category) that users can join/leave; browse notes grouped by topic; **contribute** an existing personal note to a space (goes to `pending` review) or **remove** it back to personal-only; bookmark Community notes; Top Contributors strip. Discovery and topic feeds use tables with context-specific sidebar navigation. Viewer comments have been removed from the UI; the backend APIs remain.
 - **UGC NET Score Calculator** (`/score-calculator`) – Upload a saved NTA Response Sheet + Answer Key (`.html`/`.htm` or `.mht`/`.mhtml` — both "Webpage, HTML only" and "Webpage, Single File" browser save options work), get an instant score with configurable marking scheme, section-wise breakdown, and a searchable/filterable question-wise table with CSV export and print. Runs entirely client-side — nothing is uploaded to the server.
-- **Public profiles & files** – Users can mark notes public; a profile is visible if the owner has any public/community-approved note or an admin set "List profile on Explore". Profiles show contributor badges (Contributor/Bronze/Silver/Gold by note count).
+- **Public profiles & files** – A read-only Drive-style workspace with blue profile-info background, shared sidebar, nested breadcrumbs, table, global search, sorting and bookmarks. The API returns existing users and filters their notes by public visibility; it does not enforce profile opt-in. Profiles show contributor badges (Contributor/Bronze/Silver/Gold by returned note count).
 - **Admin panel** – Separate login at `/admin/login`; user management (search, storage limit, delete, "List profile on Explore"); note moderation ("List on Explore", bulk delete); **Community admin console** on the dashboard: create/edit/delete community spaces, manage community categories, review pending community-note contributions (approve/reject, single or bulk).
 - **Storage** – Per-user limit (default 50 MB); enforced on upload; admin can change limit per user. Usage counts app-stored file bytes, including Trash; Google Drive links are excluded. `GET /api/notes/storage` reports used/allowed bytes and app-stored files with unknown sizes. Legacy sizes can be recovered with `npm run backfill:storage -- --apply` after reviewing the default dry-run report.
 - **Profile editing** – Signed-in users can edit their name, bio, and social links (GitHub/LinkedIn/Twitter/website) from a profile modal in the navbar.
@@ -64,12 +66,12 @@ All routes are defined in `client/src/App.jsx`. Protected routes use `ProtectedR
 | Path | Renders | Layout | Notes |
 |------|--------|--------|--------|
 | `/` | Redirect | — | → `/dashboard` if authenticated, else `/community` |
-| `/community` | Community | Layout | Browse/join community spaces, view notes, vote, comment |
+| `/community` | Community | Layout | Browse/join Community spaces, view and bookmark notes |
 | `/explore` | Redirect → `/community` | — | Legacy path kept for old links |
 | `/score-calculator` | ScoreCalculator | Layout | UGC NET score calculator; public, no sign-in required |
 | `/signin` | SignIn | Layout | Google + email sign-in/sign-up tabs; `state.mode === 'signup'` |
 | `/signup` | Redirect → `/signin` with `state.mode: 'signup'` | — | — |
-| `/profile/:userId` | PublicProfile | Layout | Public profile: badges, folders, public/community-approved notes |
+| `/profile/:userId` | PublicProfile | Layout | Read-only public folder workspace; `folderId` or `view=all` |
 | `/view/note/:id` | PublicNoteView | **No** (full-screen viewer) | Secure viewer; zoom; Back to profile / Home |
 | `/admin/login` | AdminLogin | **No** (standalone dark card) | Google + email/password sign-in; "Back to main site" |
 
@@ -79,7 +81,7 @@ All routes are defined in `client/src/App.jsx`. Protected routes use `ProtectedR
 |------|--------|--------|--------|
 | `/dashboard` | Dashboard | Layout | Shared file sidebar; My Files, Recent, Bookmarks, and Trash views; breadcrumbs, global search, Drive-style table, pagination |
 | `/home` | Redirect → `/dashboard` | — | Legacy path kept for old links |
-| `/manage` | Manage | Layout | Shared file sidebar; upload (file or Drive link), detailed storage, editable folders, notes grid/list, bulk actions |
+| `/manage` | Manage | Layout | No workspace sidebar; upload (file or Drive link), detailed storage, editable folders, notes grid/list, bulk actions |
 | `/notes/new` | Redirect → `/manage` | — | — |
 | `/notes/:id/view` | FullScreenPdfView | **No** | Secure viewer; zoom; Close → `location.state.from` or `/dashboard` |
 | `/notes/:id/edit` | EditNote | Layout | Title, description, folder, visibility, replace file / Drive link; Save/Cancel/Delete |
@@ -108,13 +110,13 @@ All routes are defined in `client/src/App.jsx`. Protected routes use `ProtectedR
 
 ## Page and feature index
 
-- **Community** (`client/src/pages/Community.jsx`) – Homepage grid of lightweight space summaries (search, category filter, joined vs. discover, Top Contributors) or a space detail view with one paginated topic feed. URL state uses `?space=&topic=&page=&note=`. Notes open in a full-screen `SecureNoteModal` with cursor-paginated comments. Voting and bookmarking happen inline; bookmarks share browser-local, per-user storage with My Files.
+- **Community** (`client/src/pages/Community.jsx`) – Drive-style discovery table of lightweight space summaries (search, category filter, joined vs. discover, Top Contributors) or a space detail table with a paginated topic feed. The shared sidebar adapts to discovery or space topics. URL state uses `?space=&topic=&page=&note=`. Notes open in a full-screen `SecureNoteModal` without comments. Voting and bookmarking happen inline; bookmarks share browser-local, per-user storage with My Files and Public Profile.
 - **ScoreCalculator** (`client/src/pages/ScoreCalculator.jsx`) – Upload panel (two dropzones + marking-scheme settings) → parses the saved NTA HTML client-side (`client/src/utils/scoreCalculatorEngine.js`) → renders Candidate Details, a Score Summary (stat tiles + status-colored breakdown bar), Section-wise Breakdown table, and a searchable/filterable Question-wise Detail table with CSV export and print. No backend calls.
 - **My Files** (`client/src/pages/Dashboard.jsx`) – Drive-style workspace with shared feature sidebar, breadcrumb hierarchy, Root and Uncategorized at top level, immediate child folders, global search, and a Name/Owner/Date/Size table. Recent, Bookmarks, and Trash are URL-backed views; Recent uses upload time, bookmarks retain saved order and load in API-sized batches, and Trash provides restore/purge/empty actions.
 - **Manage & Upload** (`client/src/pages/Manage.jsx`) – Detailed storage card; upload form (dropzone or Drive-link mode); editable nested folder browser; notes grid/list with sort, view mode, pagination; bulk-select mode (move/delete/visibility). Trash is a separate Dashboard view.
 - **EditNote** – Title, description, folder, visibility, and either replace the file or switch to/from a Drive link; Save/Cancel/Delete.
 - **FullScreenPdfView / PublicNoteView / AdminNoteView** – Full-screen `SecureNoteViewer` with zoom, no context menu/drag; pages render lazily via `IntersectionObserver`.
-- **PublicProfile** – Profile card with avatar/initials, bio, social links, contributor badge; notes by folder; search/sort/view mode.
+- **PublicProfile** – Blue-gradient profile-info panel with avatar/initials, bio, social links and badges; shared sidebar; read-only folder table with Root/Uncategorized, breadcrumbs, local global search, Name/Size/Time sorting and bookmark stars. `folderId` and `view=all` preserve browsing. No grid/list toggle or personal management actions.
 - **AdminDashboard** – Total users/notes/storage stat cards; 30-day signup/upload line charts (recharts); Community admin console (create/edit/delete spaces, manage categories, approve/reject pending community-note contributions individually or in bulk, view/delete files per space).
 - **AdminUsers / AdminUserDetail** – Standard user management: search, storage limit, "List profile on Explore", per-note "List on Explore", delete user/notes.
 
@@ -122,9 +124,9 @@ All routes are defined in `client/src/App.jsx`. Protected routes use `ProtectedR
 
 ## Linking and navigation
 
-- **Layout header (main site):** Brand → `/`; nav: Community, Score Calculator (both public); when signed in: user avatar/name, profile-edit button, dark-mode toggle, Sign Out; when guest: dark-mode toggle, Sign In, Sign Up.
+- **Layout header (main site):** Brand → `/`; Score Calculator is public. Signed-in users also see My Files, Public profile, an avatar/initials-only Edit Profile button, theme toggle and Sign Out. Guests see theme, Sign In and Sign Up. Community is linked through workspace sidebars and the footer, not the top navbar.
 - **Layout footer:** Quick links to Community, Score Calculator, My Files (signed in) / Sign In (guest), Public profile; placeholder links for Privacy Policy, Terms of Service, Help Center.
-- **Cross-page flows:** Community → note card → `SecureNoteModal` (in place, no route change) or → author's `/profile/:userId`; Manage → NoteCard "View" → `/notes/:id/view`, "Edit" → `/notes/:id/edit`; EditNote Cancel/Save/Delete → `/manage`; Admin Dashboard → pending contribution review inline; Admin Users → user detail → note view → back to user.
+- **Cross-page flows:** Community → note row → `SecureNoteModal` (in place, no route change) or → author's `/profile/:userId`; Manage → NoteCard "View" → `/notes/:id/view`, "Edit" → `/notes/:id/edit`; EditNote Cancel/Save/Delete → `/manage`; Admin Dashboard → pending contribution review inline; Admin Users → user detail → note view → back to user.
 
 ---
 
@@ -189,7 +191,9 @@ cd client
 npm run dev
 ```
 
-Client runs at `http://localhost:5173`. Vite proxies `/api` to the server.
+Client runs at `http://localhost:5173`. With `VITE_API_URL` empty, Vite proxies `/api` to `http://localhost:5001`; changing server `PORT` alone does not change that proxy.
+
+To run the local backend at **3001**, set server `PORT=3001`, client `VITE_API_URL=http://localhost:3001`, and server `CLIENT_ORIGIN=http://localhost:5173`. Restart both processes after environment changes. Alternatively, start the backend with `PORT=3001 npm start` from `server/` (without file watching). Use `localhost` consistently for browser and API URLs. A remote `MONGODB_URI` connects the local backend to remote MongoDB; it does not make the frontend use Vercel. A hosted `VITE_API_URL` does select the hosted backend.
 
 ### 5. Production build & Hosting
 
@@ -206,7 +210,7 @@ For detailed instructions on deploying the server (Vercel/Railway/Render) and cl
 | `MONGODB_URI` | Yes | MongoDB connection string |
 | `JWT_SECRET` | Yes | Secret used to sign JWT tokens |
 | `PORT` | No | Server port (default `5001`) |
-| `CLIENT_ORIGIN` | No | Allowed CORS origin(s) for production, comma-separated |
+| `CLIENT_ORIGIN` | No | Allowed frontend origins, comma-separated; use `http://localhost:5173` locally and configure production origins explicitly |
 | `GOOGLE_CLIENT_ID` | Yes* | Google OAuth 2.0 Web application client ID |
 | `CLOUDINARY_CLOUD_NAME` | Yes* | Cloudinary cloud name |
 | `CLOUDINARY_API_KEY` | Yes* | Cloudinary API key |
@@ -219,7 +223,7 @@ For detailed instructions on deploying the server (Vercel/Railway/Render) and cl
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `VITE_API_URL` | Yes (prod) | Full URL of the hosted backend. Leave empty for local dev to use Vite proxy. |
+| `VITE_API_URL` | Yes (prod) | Backend origin without `/api`; empty uses the localhost:5001 Vite proxy; set `http://localhost:3001` for a local API on 3001. |
 | `VITE_GOOGLE_CLIENT_ID` | Yes* | Same as server `GOOGLE_CLIENT_ID` for Google Sign-In button |
 
 ---
@@ -244,14 +248,21 @@ For detailed instructions on deploying the server (Vercel/Railway/Render) and cl
 - **Bulk actions:** `POST /api/notes/bulk-delete`, `PUT /api/notes/bulk-move`, `PUT /api/notes/bulk-visibility`.
 - **Folders:** `GET/POST/PUT/DELETE /api/folders` (auth). Unlimited nesting; omitted folder parents default to `Root`. On first access, legacy top-level folders move under `Root` and unfiled notes move to `Uncategorized`.
 
+### Visibility and folder invariants
+
+Shared filters in `server/lib/noteVisibility.js` combine constraints with `$and`. Active notes have `deletedAt: null`; public grants are independently `isPublic`, `listedOnExplore`, or an approved Community reference. Owners can read active private notes through owner routes. Trashed notes are excluded from normal note/file, bookmark, profile, Explore, sitemap and Community reads. Community surfaces/actions require active approved contributions. Inaccessible note reads use 404.
+
+Contributing, reviewing/rejecting, uncontributing and deleting a Community space preserve independent public flags. Historical forced `isPublic: true` values are not reverted. Explore remains admin-curated, and public-profile folder records are not filtered at the API boundary.
+
+Folder assignment and movement validate owner access; self/descendant moves and case-insensitive duplicate sibling names are rejected. Root and Uncategorized cannot be renamed/moved/deleted, and Uncategorized cannot contain folders. Deleting an ordinary folder sends direct notes to Uncategorized and promotes direct child folders to its parent, keeping descendants attached; promotion conflicts return 409.
+
 ### Community
 
 - **Browse:** `GET /api/community-spaces` returns lightweight space and topic counts, `membersCount`, and viewer-specific `isJoined` when authenticated. It does not return notes or member IDs.
-- **Topic feed:** `GET /api/community-spaces/:spaceId/notes?topic=General&page=1&limit=20` returns at most 50 approved active notes, stable newest-first pagination, author details, and vote summaries. `GET /api/community-spaces/notes/:noteId` resolves direct note links.
+- **Topic feed:** `GET /api/community-spaces/:spaceId/notes?topic=General&page=1&limit=20` returns at most 50 approved active notes, stable newest-first pagination, and author details. `GET /api/community-spaces/notes/:noteId` resolves direct note links.
 - **Join/leave:** `POST /api/community-spaces/:id/toggle-join` (auth).
 - **Contribute / remove a note:** `PUT /api/notes/:id/contribute` sets `communitySpaceId`/`communityTopic` and `status: 'pending'` without changing the owner's public setting. Community review controls Community visibility; an existing `isPublic` or admin `listedOnExplore` grant remains independent. `PUT /api/notes/:id/uncontribute` unlinks the note and sets `status: 'approved'` while preserving those grants.
-- **Voting:** `POST /api/community-spaces/vote` (`{ noteId, value: 1|-1|0 }`). Votes use the `CommunityVote` collection after migration; see [vote migration steps](community-vote-migration.md). Set `COMMUNITY_VOTE_STORAGE=collection` after verification.
-- **Comments:** `GET /api/community-spaces/notes/:noteId/comments?limit=30&before=<cursor>` returns chronological cursor pages; `POST` adds a comment and `DELETE /api/community-spaces/comments/:id` deletes an own comment or any comment for admins.
+- **Comments (retained API, no viewer UI):** `GET /api/community-spaces/notes/:noteId/comments?limit=30&before=<cursor>` returns chronological cursor pages; `POST` adds a comment and `DELETE /api/community-spaces/comments/:id` deletes an own comment or any comment for admins.
 - **Admin curation:** space/category CRUD and pending-contribution review all live under `/api/admin/*` (see [API reference](#api-reference)) — the member-facing `communityRoutes.js` never creates/deletes spaces or approves contributions.
 
 ### Score Calculator
@@ -263,7 +274,7 @@ For detailed instructions on deploying the server (Vercel/Railway/Render) and cl
 ### Public & Explore
 
 - **Explore notes/users:** `GET /api/public/explore/notes`, `GET /api/public/explore/users` — admin-curated only (`listedOnExplore` / `profileListedOnExplore`).
-- **Public profile:** `GET /api/public/profile/:userId` — visible if the user has any public/listed/community-approved note, or an admin set `profileListedOnExplore`. Includes computed contributor badges.
+- **Public profile:** `GET /api/public/profile/:userId` — returns an existing user, all their folder records, and only active publicly visible notes, plus computed contributor badges. It currently does not gate access on `profileListedOnExplore` or public-note count. The frontend hides unrelated folder rows; this is not API-level folder privacy.
 - **Public note:** `GET /api/public/notes/:id` and `.../file` — active notes are visible if `isPublic`, `listedOnExplore`, or approved-community. Trashed notes are hidden through normal read routes until restored.
 
 ### Admin
@@ -314,6 +325,7 @@ Notes Handling/
 │   │   ├── api/            # API client (fetch + auth header, blob fetch w/ progress)
 │   │   ├── components/     # Layout, ProtectedRoute, AdminRoute, AdminLayout, ConfirmModal,
 │   │   │                   # ErrorBoundary, FolderList, FolderTreeSelect, NoteCard,
+│   │   │                   # WorkspaceSidebar, MyFilesSidebar, DriveFileTable,
 │   │   │                   # SortBySelect, ViewModeToggle, SecureNoteViewer(Lazy)
 │   │   │   ├── community/  # CommunityIcon, ContributeModal, GateHomepageGrid,
 │   │   │   │               # GateHomepageSkeleton, GateCommunityDetail, GateNoteList (TSX),
@@ -322,25 +334,26 @@ Notes Handling/
 │   │   │   │               # SectionBreakdownTable, QuestionDetailTable
 │   │   │   └── admin/      # AdminLayout
 │   │   ├── context/        # AuthContext, ToastContext
+│   │   ├── hooks/          # useBookmarks
 │   │   ├── pages/          # Community, ScoreCalculator, Dashboard, Manage, EditNote,
 │   │   │                   # FullScreenPdfView, PublicProfile, PublicNoteView, SignIn, AdminLogin
 │   │   │   └── admin/       # AdminDashboard, AdminUsers, AdminUserDetail, AdminNoteView
 │   │   ├── styles/         # edura.css (theme)
-│   │   └── utils/          # folderTree, sortNotes, communityFeed, scoreCalculatorEngine
+│   │   └── utils/          # folderTree, publicProfileFiles, sortNotes, bookmarks, storage, communityFeed, scoreCalculatorEngine
 │   ├── .env.example
 │   ├── package.json
 │   └── vite.config.js
 ├── server/                 # Express backend
-│   ├── lib/                 # cloudinary, drive, storage, community vote migration/storage
+│   ├── lib/                 # cloudinary, drive, storage, visibility helpers, vote data cleanup
 │   ├── middleware/          # authMiddleware, adminMiddleware, uploadMiddleware (Multer)
-│   ├── models/               # User, Note, Folder, CommunitySpace, CommunityVote, Comment, Annotation
+│   ├── models/               # User, Note, Folder, CommunitySpace, Comment, Annotation
 │   ├── routes/                # authRoutes, adminRoutes, folderRoutes, noteRoutes,
 │   │                          # publicRoutes, communityRoutes, annotationRoutes
-│   ├── scripts/               # seed scripts, storage backfill, community vote migration
+│   ├── scripts/               # seed scripts, storage backfill, vote data cleanup
 │   ├── .env.example
 │   └── package.json
 ├── builds/                  # (generated, not committed) local deploy packages — see Scripts
-└── README.md
+└── docs/                   # README, architecture, frontend, viewer, hosting and runbooks
 ```
 
 ---
@@ -357,7 +370,7 @@ Notes Handling/
 | seed:admin | `npm run seed:admin` | Create/update admin user (uses `ADMIN_EMAIL`) |
 | seed:demo | `npm run seed:demo` | Create demo user (see script) |
 | backfill:storage | `npm run backfill:storage` / `npm run backfill:storage -- --apply` | Dry-run by default; recover missing stored-file sizes from Cloudinary or legacy local files, then optionally persist resolved sizes |
-| migrate:community-votes | `npm run migrate:community-votes` / `-- --apply` / `-- --verify` / `-- --apply --cleanup` | Backfill and verify embedded Community votes before switching to collection storage; see [migration steps](community-vote-migration.md) |
+| remove:community-votes | `npm run remove:community-votes` / `-- --apply` | One-time cleanup after voting was removed: the dry run counts the `communityvotes` collection and legacy `votes` arrays on notes; `--apply` drops the collection and unsets the arrays |
 
 ### Client (`client/`)
 
@@ -366,7 +379,14 @@ Notes Handling/
 | dev | `npm run dev` | Start Vite dev server (proxy `/api` to server) |
 | build | `npm run build` | Build for production into `dist/` |
 | preview | `npm run preview` | Serve `dist/` locally |
+| test | `npm test` | Run node:test utility tests for folders, public profiles, bookmarks, Community and storage |
 | postinstall | (runs after `npm install`) | Copy PDF.js worker to `public/pdf.worker.min.mjs` |
+
+### Validation and maintenance notes
+
+Run tests from the relevant package directory. Server API fixtures require `mongod` on PATH and create disposable test databases; do not point tests at production. Client builds retain Recharts admin charts. The former missing PanoramaContext package error is not an expected acceptance failure; large-chunk warnings may remain. Commands here are instructions, not a claim that tests or migrations ran during this documentation update.
+
+Storage recovery uses the configured server database: run `npm run backfill:storage` first to inspect the dry-run report, then explicitly use `-- --apply` if approved for that environment. It recovers unknown app-stored sizes and excludes external Drive links. Run `npm run remove:community-votes` the same way (dry run first, then `-- --apply`) once to delete the data left by the removed vote feature.
 
 ### Packaging a local deploy bundle
 
@@ -398,9 +418,9 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 
 | Method & path | Auth | Notes |
 |---|---|---|
-| `GET /` | auth | `page, limit, folderIds, search`; optional `sort=uploaded` orders by upload time — non-trashed only |
+| `GET /` | auth | `page, limit, folderId, folderIds, search`; optional `sort=uploaded` orders by upload time — non-trashed only |
 | `GET /storage` | auth | `{ usedBytes, limitBytes, unmeasuredCount }`; usage covers app-stored files, not external Drive links |
-| `GET /bookmarks` | auth | `?ids=` — not scoped to owner, used for cross-user bookmarks |
+| `GET /bookmarks` | auth | `?ids=` — at most 100 IDs per batch; owner-active-private or publicly accessible active notes; client restores saved order |
 | `GET /:id` / `GET /:id/file` | auth | Owned note; file streams from Cloudinary, Drive link, or disk |
 | `POST /` | auth | Multipart `file` **or** `driveLink`, + `title, description, folderId, isPublic, communitySpaceId?, communityTopic?` |
 | `PUT /:id` | auth | Update fields; optional replacement `file` or `driveLink` |
@@ -424,11 +444,10 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 | Method & path | Auth | Notes |
 |---|---|---|
 | `GET /` | optional | Lightweight space/topic counts and viewer membership; no note bodies or member IDs |
-| `GET /:spaceId/notes` | optional | Paginated approved active topic notes (`topic`, `page`, `limit`) with vote summaries |
+| `GET /:spaceId/notes` | optional | Paginated approved active topic notes (`topic`, `page`, `limit`) |
 | `GET /notes/:noteId` | optional | Approved active note detail for direct links |
 | `GET /top-contributors` | none | Top 4 by approved note count |
 | `POST /:id/toggle-join` | auth | Join/leave |
-| `POST /vote` | auth | `{ noteId, value: 1\|-1\|0 }` |
 | `GET /notes/:noteId/comments` | none | Cursor page, default limit 30 |
 | `POST /notes/:noteId/comments` | auth | `{ text }` |
 | `DELETE /comments/:id` | auth | Own comment, or any if admin |
@@ -468,7 +487,7 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 
 ### Folder
 
-`name`, `userId`, `parentId` (null = root), `order`.
+`name`, `userId`, `parentId` (null = top level), `order`, `systemType` (`root`, `uncategorized`, or null). System folders are protected siblings.
 
 ### Note
 
@@ -483,11 +502,6 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 | communitySpaceId, communityTopic | set when contributed to Community |
 | status | `'approved'` \| `'pending'` \| `'rejected'` |
 | deletedAt | trash timestamp, null when active |
-| votes | Legacy embedded values retained only until vote migration cleanup |
-
-### CommunityVote
-
-`noteId`, `userId`, `value` (`1` or `-1`); unique compound index on `(noteId, userId)`.
 
 ### CommunitySpace
 
@@ -509,7 +523,7 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 
 ## Security (note viewer)
 
-- **No copy/download:** Right-click and drag disabled on the viewer wrapper.
+- **Copy/download deterrents:** Right-click and drag disabled on the viewer wrapper; these do not prevent an authorized browser from accessing received bytes.
 - **No print:** Print CSS hides content and shows a short message.
 - **Screenshot:** Cannot be fully prevented; deterrent watermark shown instead.
 
@@ -523,4 +537,4 @@ Base URL: `/api`. Endpoints marked **auth** require `Authorization: Bearer <toke
 4. **Trash inconsistency:** `DELETE /api/notes/:id` soft-deletes (trash), but `POST /api/notes/bulk-delete` (used for Manage's bulk-delete) hard-deletes immediately, bypassing trash. This is current behavior, not a typo — confirm before "fixing" it.
 5. **Upload limit:** 10 MB per file (client and server), enforced only for Cloudinary uploads — Google Drive link notes aren't subject to it.
 6. **CORS:** For production, set `CLIENT_ORIGIN` in `server/.env` to your frontend URL so the API only accepts requests from that origin.
-7. **Legacy docs:** [PROJECT.md](PROJECT.md) describes an older, simplified variant of this app (no Google OAuth, no Community/Score Calculator/admin, no pagination) — kept for historical rebuild reference only, not current behavior.
+7. **Documentation:** [PROJECT.md](PROJECT.md) describes current architecture; [FRONTEND_DESIGN.md](FRONTEND_DESIGN.md) describes current UI. UX, UI-upgrade, Cloudinary-plan and upgrade-suggestion documents retain historical proposals with status notices.

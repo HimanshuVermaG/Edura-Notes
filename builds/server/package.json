@@ -11,7 +11,7 @@
     "seed:demo": "node scripts/seedDemoUser.js",
     "seed:admin": "node scripts/seedAdminUser.js",
     "backfill:storage": "node scripts/backfillNoteSizes.js",
-    "migrate:community-votes": "node scripts/migrateCommunityVotes.js"
+    "remove:community-votes": "node scripts/removeCommunityVotes.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

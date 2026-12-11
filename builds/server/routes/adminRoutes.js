@@ -5,7 +5,6 @@ import User from '../models/User.js';
 import Note from '../models/Note.js';
 import Folder from '../models/Folder.js';
 import CommunitySpace from '../models/CommunitySpace.js';
-import CommunityVote from '../models/CommunityVote.js';
 import CommunityCategory from '../models/CommunityCategory.js';
 import Comment from '../models/Comment.js';
 import Annotation from '../models/Annotation.js';
@@ -14,7 +13,7 @@ import { adminMiddleware } from '../middleware/adminMiddleware.js';
 import { getUploadPath } from '../middleware/uploadMiddleware.js';
 import { getResourceType, destroyCloudinaryAsset } from '../lib/cloudinaryNotes.js';
 import { getUsedStorageBytes } from '../lib/storageHelper.js';
-import { fetchDriveStream, extractDriveFileId } from '../lib/driveHelper.js';
+import { fetchDriveStream, extractDriveFileId, driveErrorResponse } from '../lib/driveHelper.js';
 import { sanitizeFilenameForHeader } from '../lib/http.js';
 import { activeNoteFilter, approvedCommunityNoteFilter } from '../lib/noteVisibility.js';
 import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
@@ -216,12 +215,9 @@ router.delete('/users/:userId', async (req, res) => {
 
     // Clean up cross-collection references before removing the notes/user
     // themselves, so deleting a user doesn't leave orphaned comments/
-    // annotations, stale vote entries on other users' notes, or stale
-    // community-space membership behind.
+    // annotations, or stale community-space membership behind.
     await Comment.deleteMany({ $or: [{ userId }, { noteId: { $in: noteIds } }] });
     await Annotation.deleteMany({ $or: [{ userId }, { noteId: { $in: noteIds } }] });
-    await CommunityVote.deleteMany({ $or: [{ userId }, { noteId: { $in: noteIds } }] });
-    await Note.updateMany({ 'votes.userId': userId }, { $pull: { votes: { userId } } });
     await CommunitySpace.updateMany(
       { members: userId },
       { $pull: { members: userId }, $inc: { membersCount: -1 } }
@@ -297,7 +293,8 @@ router.get('/notes/:id/file', async (req, res) => {
         
         return Readable.fromWeb(fetchResponse.body).pipe(res);
       } catch (err) {
-        return res.status(500).json({ message: err.message });
+        const { status, message } = driveErrorResponse(err);
+        return res.status(status).json({ message });
       }
     }
     
@@ -353,7 +350,6 @@ router.delete('/notes', async (req, res) => {
       await Note.deleteOne({ _id: id });
       deleted.push(id);
     }
-    if (deleted.length) await CommunityVote.deleteMany({ noteId: { $in: deleted } });
     res.json({ message: 'Notes deleted', deleted, count: deleted.length });
   } catch (err) {
     res.status(500).json({ message: err.message || 'Failed to delete notes' });

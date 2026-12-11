@@ -117,7 +117,7 @@ export default function AdminUsers() {
       </div>
       <div className="admin-card card">
         <div className="table-responsive">
-          <table className="table table-hover table-striped mb-0">
+          <table className="table table-hover table-striped mb-0 admin-stack-table">
             <thead>
               <tr>
                 <th>Name</th>

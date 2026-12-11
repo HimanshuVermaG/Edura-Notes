@@ -32,7 +32,7 @@ export async function api(url, options = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401) notifyUnauthorized(!!token);
-    throw new Error(data.message || res.statusText || 'Request failed');
+    throw Object.assign(new Error(data.message || res.statusText || 'Request failed'), { status: res.status });
   }
   return data;
 }
@@ -50,7 +50,7 @@ export async function apiForm(url, formData, options = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401) notifyUnauthorized(!!token);
-    throw new Error(data.message || res.statusText || 'Request failed');
+    throw Object.assign(new Error(data.message || res.statusText || 'Request failed'), { status: res.status });
   }
   return data;
 }
@@ -185,7 +185,7 @@ export async function apiGetBlob(url) {
     const message = isJson
       ? (await res.json().catch(() => ({}))).message
       : null;
-    throw new Error(message || res.statusText || 'Failed to load file');
+    throw Object.assign(new Error(message || res.statusText || 'Failed to load file'), { status: res.status });
   }
   const blob = await res.blob();
   await cacheSet(url, blob);
@@ -212,7 +212,7 @@ export async function apiGetBlobWithProgress(url, onProgress, signal) {
     const message = isJson
       ? (await res.json().catch(() => ({}))).message
       : null;
-    throw new Error(message || res.statusText || 'Failed to load file');
+    throw Object.assign(new Error(message || res.statusText || 'Failed to load file'), { status: res.status });
   }
 
   const contentLength = res.headers.get('content-length');

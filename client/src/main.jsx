@@ -6,6 +6,10 @@ import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import './styles/edura.css';
 
+// Apply the saved theme before React renders, so pages outside Layout
+// (admin, full-screen viewers) don't flash or ignore dark mode.
+document.documentElement.setAttribute('data-theme', localStorage.getItem('edura-theme') === 'dark' ? 'dark' : 'light');
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>

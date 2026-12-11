@@ -1,9 +1,12 @@
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useState, useEffect, useCallback } from 'react';
-import { Moon, Sun } from 'lucide-react';
+import { Info, Moon, Share2, Sun } from 'lucide-react';
 import { api } from '../api/client';
 import SecureNoteViewerLazy from '../components/SecureNoteViewerLazy';
 import { useSeo } from '../utils/seo';
+import { loadErrorMessage } from '../utils/loadError';
+import { noteShareData } from '../utils/share';
+import { useToast } from '../context/ToastContext';
 
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 3;
@@ -17,6 +20,8 @@ export default function PublicNoteView() {
   const [loading, setLoading] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [invertColors, setInvertColors] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
+  const { addToast } = useToast();
 
   useSeo({
     title: note ? note.title : 'Shared Note',
@@ -48,7 +53,7 @@ export default function PublicNoteView() {
     setError('');
     api(`/public/notes/${id}`)
       .then(setNote)
-      .catch(() => setError('Note not found or private'))
+      .catch((err) => setError(loadErrorMessage(err, 'Note not found or private')))
       .finally(() => setLoading(false));
   }, [id]);
 
@@ -59,6 +64,24 @@ export default function PublicNoteView() {
     window.addEventListener('keydown', handleEscape);
     return () => window.removeEventListener('keydown', handleEscape);
   }, [handleBack]);
+
+  const handleShare = useCallback(async () => {
+    const data = noteShareData(note, window.location.origin);
+    if (navigator.share) {
+      try {
+        await navigator.share(data);
+      } catch (err) {
+        if (err.name !== 'AbortError') addToast("Couldn't share this note.", 'error');
+      }
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(data.url);
+      addToast('Link copied.', 'success');
+    } catch {
+      addToast(`Copy this link: ${data.url}`, 'info');
+    }
+  }, [note, addToast]);
 
   const preventContextMenu = useCallback((e) => e.preventDefault(), []);
   const preventDrag = useCallback((e) => e.preventDefault(), []);
@@ -127,11 +150,38 @@ export default function PublicNoteView() {
               {invertColors ? <Sun size={14} /> : <Moon size={14} />}
             </button>
           </div>
+          <div className="fullscreen-pdf-zoom" role="group" aria-label="Note actions">
+            <button
+              type="button"
+              className="fullscreen-pdf-zoom-btn"
+              onClick={() => setShowInfo((v) => !v)}
+              title="Note details"
+              aria-label="Note details"
+              aria-expanded={showInfo}
+              aria-controls="note-details"
+            >
+              <Info size={15} />
+            </button>
+            <button type="button" className="fullscreen-pdf-zoom-btn" onClick={handleShare} title="Share" aria-label="Share">
+              <Share2 size={15} />
+            </button>
+          </div>
           <button type="button" className="btn btn-sm btn-outline-light" onClick={handleBack} aria-label="Back to profile">
             Back to profile
           </button>
         </div>
       </div>
+      {showInfo && (
+        <div id="note-details" className="fullscreen-pdf-details">
+          <h1 className="fullscreen-pdf-details-title">{note.title}</h1>
+          <p className="fullscreen-pdf-details-meta">
+            {note.userId?._id && <>By <Link to={`/profile/${note.userId._id}`}>{note.userId.name}</Link></>}
+            {note.userId?._id && note.createdAt && ' · '}
+            {note.createdAt && new Date(note.createdAt).toLocaleDateString()}
+          </p>
+          {note.description && <p className="fullscreen-pdf-details-text">{note.description}</p>}
+        </div>
+      )}
       <div className="fullscreen-pdf-content">
         <SecureNoteViewerLazy
           publicNoteId={id}

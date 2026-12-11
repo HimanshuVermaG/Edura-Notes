@@ -5,7 +5,7 @@ import Note from '../models/Note.js';
 import User from '../models/User.js';
 import Folder from '../models/Folder.js';
 import { getUploadPath } from '../middleware/uploadMiddleware.js';
-import { fetchDriveStream, extractDriveFileId } from '../lib/driveHelper.js';
+import { fetchDriveStream, extractDriveFileId, driveErrorResponse } from '../lib/driveHelper.js';
 import { sanitizeFilenameForHeader } from '../lib/http.js';
 import { activeNoteFilter, publicNoteFilter } from '../lib/noteVisibility.js';
 import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
@@ -51,7 +51,7 @@ router.get('/sitemap.xml', async (req, res) => {
       if (!profileMap.has(uid) || n.updatedAt > profileMap.get(uid)) profileMap.set(uid, n.updatedAt);
     }
 
-    const staticUrls = ['/', '/community', '/score-calculator'].map((p) => urlEntry(`${SITE_ORIGIN}${p}`));
+    const staticUrls = ['/', '/community', '/score-calculator', '/help', '/privacy', '/terms'].map((p) => urlEntry(`${SITE_ORIGIN}${p}`));
     const noteUrls = visibleNotes.map((n) => urlEntry(`${SITE_ORIGIN}/view/note/${n._id}`, n.updatedAt));
     const profileUrls = Array.from(profileMap.entries()).map(([uid, updatedAt]) => urlEntry(`${SITE_ORIGIN}/profile/${uid}`, updatedAt));
 
@@ -226,7 +226,8 @@ router.get('/notes/:id/file', async (req, res) => {
         
         return Readable.fromWeb(fetchResponse.body).pipe(res);
       } catch (err) {
-        return res.status(500).json({ message: err.message });
+        const { status, message } = driveErrorResponse(err);
+        return res.status(status).json({ message });
       }
     }
     

@@ -3,7 +3,6 @@ import fs from 'fs';
 import { Readable } from 'stream';
 import mongoose from 'mongoose';
 import Note from '../models/Note.js';
-import CommunityVote from '../models/CommunityVote.js';
 import Folder from '../models/Folder.js';
 import CommunitySpace from '../models/CommunitySpace.js';
 import { authMiddleware } from '../middleware/authMiddleware.js';
@@ -11,7 +10,7 @@ import { uploadPdf, getUploadPath } from '../middleware/uploadMiddleware.js';
 import cloudinary, { isCloudinaryConfigured } from '../lib/cloudinary.js';
 import { getResourceType, destroyCloudinaryAsset } from '../lib/cloudinaryNotes.js';
 import { getUnmeasuredStoredFileCount, getUsedStorageBytes } from '../lib/storageHelper.js';
-import { fetchDriveStream, extractDriveFileId } from '../lib/driveHelper.js';
+import { fetchDriveStream, extractDriveFileId, driveErrorResponse } from '../lib/driveHelper.js';
 import { sanitizeFilenameForHeader } from '../lib/http.js';
 import { ensureUserFolderStructure } from '../lib/userFolderStructure.js';
 import {
@@ -95,6 +94,7 @@ router.get('/', async (req, res) => {
       Note.countDocuments(filter),
       Note.find(filter)
         .populate('userId', 'name')
+        .populate('communitySpaceId', 'name')
         .sort(noteSort)
         .skip((page - 1) * limit)
         .limit(limit)
@@ -172,7 +172,8 @@ router.get('/:id/file', async (req, res) => {
         
         return Readable.fromWeb(fetchResponse.body).pipe(res);
       } catch (err) {
-        return res.status(500).json({ message: err.message });
+        const { status, message } = driveErrorResponse(err);
+        return res.status(status).json({ message });
       }
     }
     
@@ -549,10 +550,6 @@ router.get('/trash/list', async (req, res) => {
     if (oldNotes.length > 0) {
       const oldNoteIds = oldNotes.map((note) => note._id);
       await Note.deleteMany({ _id: { $in: oldNoteIds }, userId: req.user._id, deletedAt: { $lt: thirtyDaysAgo } });
-      const remaining = await Note.find({ _id: { $in: oldNoteIds } }).select('_id').lean();
-      const remainingIds = new Set(remaining.map((note) => String(note._id)));
-      const deletedIds = oldNoteIds.filter((id) => !remainingIds.has(String(id)));
-      if (deletedIds.length) await CommunityVote.deleteMany({ noteId: { $in: deletedIds } });
     }
 
     const notes = await Note.find({ userId: req.user._id, deletedAt: { $ne: null } })
@@ -594,7 +591,6 @@ router.delete('/trash/purge/:id', async (req, res) => {
     }
     const deletion = await Note.deleteOne({ _id: note._id, userId: req.user._id, deletedAt: { $ne: null } });
     if (!deletion.deletedCount) return res.status(404).json({ message: 'Note not found in trash' });
-    await CommunityVote.deleteMany({ noteId: note._id });
     res.json({ message: 'Note permanently deleted' });
   } catch (err) {
     res.status(500).json({ message: err.message || 'Failed to purge note' });
@@ -617,12 +613,6 @@ router.post('/trash/empty', async (req, res) => {
     }
     const noteIds = notes.map((note) => note._id);
     await Note.deleteMany({ _id: { $in: noteIds }, userId: req.user._id, deletedAt: { $ne: null } });
-    const remaining = noteIds.length
-      ? await Note.find({ _id: { $in: noteIds } }).select('_id').lean()
-      : [];
-    const remainingIds = new Set(remaining.map((note) => String(note._id)));
-    const deletedIds = noteIds.filter((id) => !remainingIds.has(String(id)));
-    if (deletedIds.length) await CommunityVote.deleteMany({ noteId: { $in: deletedIds } });
     res.json({ message: `${notes.length} note(s) permanently deleted` });
   } catch (err) {
     res.status(500).json({ message: err.message || 'Failed to empty trash' });

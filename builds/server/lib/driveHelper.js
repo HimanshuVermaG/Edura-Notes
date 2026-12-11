@@ -17,6 +17,19 @@ export function extractDriveFileId(link) {
   return match ? match[0] : null;
 }
 
+const DRIVE_NOT_SHARED = "This Google Drive file isn't shared publicly.";
+
+function driveError(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+
+// Maps a fetchDriveStream failure to an HTTP reply. Errors without a status
+// come from fetch itself (DNS, timeout), so Drive could not be reached.
+export function driveErrorResponse(err) {
+  if (err?.status) return { status: err.status, message: err.message };
+  return { status: 502, message: 'Google Drive could not be reached. Try again.' };
+}
+
 export async function fetchDriveStream(fileId) {
   const initialUrl = `https://drive.google.com/uc?export=download&id=${fileId}`;
   let response = await fetch(initialUrl);
@@ -47,19 +60,21 @@ export async function fetchDriveStream(fileId) {
         const confirmUrl = `https://drive.google.com/uc?export=download&id=${fileId}&confirm=${confirmToken}`;
         response = await fetch(confirmUrl);
       } else {
-        throw new Error('Could not bypass Google Drive warning page. Ensure the file is public.');
+        throw driveError(403, DRIVE_NOT_SHARED);
       }
     }
   }
 
   if (!response.ok) {
-    throw new Error(`Failed to fetch from Google Drive: ${response.status} ${response.statusText}`);
+    if (response.status === 404) throw driveError(404, 'This file was removed from Google Drive.');
+    if (response.status === 401 || response.status === 403) throw driveError(403, DRIVE_NOT_SHARED);
+    throw driveError(502, `Google Drive returned an error (${response.status}). Try again later.`);
   }
 
   // Ensure we didn't get HTML again
   const finalContentType = response.headers.get('content-type') || '';
   if (finalContentType.includes('text/html')) {
-    throw new Error('Google Drive returned an HTML page instead of the file. Check permissions.');
+    throw driveError(403, DRIVE_NOT_SHARED);
   }
 
   return response;

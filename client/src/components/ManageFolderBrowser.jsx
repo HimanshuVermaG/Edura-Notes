@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Folder } from 'lucide-react';
 import { api } from '../api/client';
 import FolderTreeSelect from './FolderTreeSelect';
 import {
@@ -10,7 +11,7 @@ import {
 } from '../utils/folderTree';
 
 function FolderIcon() {
-  return <span className="manage-folder-icon" aria-hidden>📁</span>;
+  return <span className="manage-folder-icon" aria-hidden><Folder size={18} strokeWidth={1.9} /></span>;
 }
 
 export default function ManageFolderBrowser({

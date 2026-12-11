@@ -5,7 +5,6 @@ import Note from '../models/Note.js';
 import Comment from '../models/Comment.js';
 import { authMiddleware, optionalAuthMiddleware } from '../middleware/authMiddleware.js';
 import { approvedCommunityNoteFilter } from '../lib/noteVisibility.js';
-import { getVoteSummaries, setCommunityVote } from '../lib/communityVoteStorage.js';
 import { rejectInvalidObjectId } from '../lib/objectIdParam.js';
 
 const router = express.Router();
@@ -59,15 +58,6 @@ function parseCommentCursor(value) {
   } catch {
     return undefined;
   }
-}
-
-async function addVoteSummaries(notes, viewerId) {
-  const summaries = await getVoteSummaries(notes, viewerId);
-  return notes.map((note) => ({
-    ...note,
-    score: summaries.get(String(note._id))?.score || 0,
-    userVote: summaries.get(String(note._id))?.userVote || 0,
-  }));
 }
 
 // GET /api/community-spaces - lightweight space and topic counts only.
@@ -146,7 +136,7 @@ router.get('/:spaceId/notes', optionalAuthMiddleware, async (req, res) => {
       .lean();
 
     res.json({
-      notes: await addVoteSummaries(pageNotes, req.user?._id || null),
+      notes: pageNotes,
       page,
       limit,
       total,
@@ -166,8 +156,7 @@ router.get('/notes/:noteId', optionalAuthMiddleware, async (req, res) => {
       .populate('userId', 'name picture')
       .lean();
     if (!note) return res.status(404).json({ message: 'Community note not found' });
-    const [withVote] = await addVoteSummaries([note], req.user?._id || null);
-    res.json(withVote);
+    res.json(note);
   } catch (err) {
     console.error('[communityRoutes] GET /notes/:noteId error:', err);
     res.status(404).json({ message: 'Community note not found' });
@@ -233,27 +222,6 @@ router.post('/:id/toggle-join', authMiddleware, async (req, res) => {
   } catch (err) {
     console.error('[communityRoutes] /toggle-join error:', err);
     res.status(500).json({ message: 'Failed to toggle join status' });
-  }
-});
-
-// POST /api/community-spaces/vote - Vote on a community note
-router.post('/vote', authMiddleware, async (req, res) => {
-  try {
-    if (process.env.COMMUNITY_VOTES_PAUSED === 'true') {
-      return res.status(503).json({ message: 'Voting is temporarily paused' });
-    }
-    const { noteId, value } = req.body;
-    if (!noteId || !mongoose.Types.ObjectId.isValid(noteId)) return res.status(400).json({ message: 'A valid noteId is required' });
-    if (![1, -1, 0].includes(value)) return res.status(400).json({ message: 'value must be 1, -1, or 0' });
-
-    const note = await Note.findOne(approvedCommunityNoteFilter({ _id: noteId })).select('_id');
-    if (!note) return res.status(404).json({ message: 'Community note not found' });
-
-    const summary = await setCommunityVote({ noteId: note._id, userId: req.user._id, value });
-    res.json(summary);
-  } catch (err) {
-    console.error('[communityRoutes] /vote error:', err);
-    res.status(500).json({ message: 'Failed to vote' });
   }
 });
 

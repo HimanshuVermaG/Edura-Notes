@@ -13,6 +13,8 @@ import { getFolderPath, normalizeFolderId } from '../utils/folderTree';
 import { formatBytes, getStoragePercent } from '../utils/storage';
 import { isValidDriveLink } from '../utils/driveLink';
 import { useSeo } from '../utils/seo';
+import { loadErrorMessage } from '../utils/loadError';
+import { manageInitialTab } from '../utils/manageTab';
 
 const NOTES_PAGE_SIZES = [10, 20, 50, 100];
 
@@ -22,9 +24,11 @@ export default function Manage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const currentFolderId = searchParams.get('folderId');
   const allNotesView = searchParams.get('view') === 'all';
+  const [mobileTab, setMobileTab] = useState(() => manageInitialTab(searchParams));
   const [folders, setFolders] = useState([]);
   const uncategorizedFolderId = folders.find((folder) => folder.systemType === 'uncategorized')?._id || '';
   const [notes, setNotes] = useState([]);
+  const [loadError, setLoadError] = useState('');
   const [notesTotal, setNotesTotal] = useState(0);
   const [notesPage, setNotesPage] = useState(1);
   const [notesLimit, setNotesLimit] = useState(10);
@@ -116,6 +120,7 @@ export default function Manage() {
   const loadData = useCallback(async () => {
     const seq = ++loadDataSeqRef.current;
     setLoading(true);
+    setLoadError('');
     try {
       const [foldersRes, storageRes] = await Promise.all([
         api(notesUrl.folders),
@@ -133,11 +138,12 @@ export default function Manage() {
       const total = Array.isArray(notesRes) ? notesRes.length : notesRes?.total ?? 0;
       setNotes(notesList);
       setNotesTotal(total);
-    } catch {
+    } catch (err) {
       if (loadDataSeqRef.current !== seq) return;
       setFolders([]);
       setNotes([]);
       setNotesTotal(0);
+      setLoadError(loadErrorMessage(err, 'This folder no longer exists.'));
     } finally {
       if (loadDataSeqRef.current === seq) setLoading(false);
     }
@@ -215,6 +221,7 @@ export default function Manage() {
       if (fileInputRef.current) fileInputRef.current.value = '';
       setNotesPage(1);
       loadData();
+      setMobileTab('notes');
     } catch (err) {
       setUploadError(err.message || 'Failed to upload note');
     } finally {
@@ -342,7 +349,7 @@ export default function Manage() {
       ? 'All Notes'
       : currentFolderPath.length
         ? currentFolderPath[currentFolderPath.length - 1].name
-        : 'My Files';
+        : 'Notes';
   const matchingFolders = searchQuery.trim()
     ? folders.filter((folder) => folder.name?.toLocaleLowerCase().includes(searchQuery.trim().toLocaleLowerCase()))
     : allNotesView
@@ -356,11 +363,29 @@ export default function Manage() {
   return (
     <Layout>
       <div className="manage-page-shell">
-        <main className="categories-main">
+        <main className={`categories-main manage-tab-${mobileTab}`}>
           <h1 className="edura-section-title">Manage Notes &amp; Folders</h1>
           <p className="edura-section-subtitle mb-4">
             Upload, edit, and organize notes in folders. Open a folder to browse its contents and subfolders.
           </p>
+
+          <div className="manage-mobile-tabs" role="tablist" aria-label="Manage sections">
+            {[['upload', 'Upload'], ['notes', 'My notes']].map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={mobileTab === id}
+                aria-controls={`manage-pane-${id}`}
+                className={`manage-mobile-tab${mobileTab === id ? ' active' : ''}`}
+                onClick={() => setMobileTab(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div id="manage-pane-upload" className="manage-pane-upload">
 
           {usedBytes != null && limitBytes != null ? (
             <div className="edura-card edura-storage-card mb-4">
@@ -578,7 +603,9 @@ export default function Manage() {
               </div>
             </form>
           </section>
+          </div>
 
+          <div id="manage-pane-notes" className="manage-pane-notes">
           <div className="mb-4 search-bar-wrap">
             <label htmlFor="manage-search" className="form-label visually-hidden">Search folders and notes</label>
             <div className="search-bar input-group" style={{ maxWidth: 400 }}>
@@ -663,6 +690,11 @@ export default function Manage() {
                 <span className="visually-hidden">Loading...</span>
               </div>
             </div>
+          ) : loadError ? (
+            <div className="alert alert-danger d-flex flex-wrap align-items-center gap-2" role="alert">
+              <span className="me-auto">Your notes couldn't be loaded. {loadError}</span>
+              <button type="button" className="btn btn-sm btn-outline-danger" onClick={loadData}>Try again</button>
+            </div>
           ) : (
             <>
               {currentFolderId && !searchQuery.trim() && notes.length > 0 && (
@@ -680,6 +712,9 @@ export default function Manage() {
                   {sortedNotes.map((note) => noteWrapper(note, getNoteFolderLabel(note)))}
                 </div>
               ))}
+              {notes.length === 0 && matchingFolders.length > 0 && !searchQuery.trim() && (
+                <p className="text-muted small mb-0">No notes at this level. Open a folder above to see its notes.</p>
+              )}
               {notes.length === 0 && matchingFolders.length === 0 && !loading && (
                 <div className="edura-card p-5 text-center text-muted">
                   {searchQuery.trim() ? (
@@ -734,7 +769,7 @@ export default function Manage() {
               )}
             </>
           )}
-
+          </div>
         </main>
       </div>
 

@@ -119,7 +119,7 @@ export default function AdminLogin() {
         <div className="card-body p-4" style={{ borderRadius: 20 }}>
           <div className="d-flex align-items-center justify-content-center gap-2 mb-3">
             <ShieldIcon />
-            <h2 className="h4 mb-0" style={{ color: '#1f2937' }}>Admin Login</h2>
+            <h2 className="h4 mb-0">Admin Login</h2>
           </div>
           <p className="text-muted small text-center mb-4">Admin accounts only.</p>
 

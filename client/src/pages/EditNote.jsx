@@ -6,6 +6,7 @@ import ConfirmModal from '../components/ConfirmModal';
 import { api, apiForm, invalidateBlobCache } from '../api/client';
 import { isValidDriveLink } from '../utils/driveLink';
 import { useSeo } from '../utils/seo';
+import { loadErrorMessage } from '../utils/loadError';
 
 function invalidateNoteFileCache(id) {
   return Promise.all([`/notes/${id}/file`, `/public/notes/${id}/file`].map(invalidateBlobCache));
@@ -48,7 +49,7 @@ export default function EditNote() {
         setFolders(foldersList);
         initialRef.current = { title: note.title, description: desc, folderId: fidStr, isPublic: isPub, driveLink: note.driveLink || '' };
       })
-      .catch(() => setError('Note not found'))
+      .catch((err) => setError(loadErrorMessage(err, 'Note not found')))
       .finally(() => setLoading(false));
   }, [id]);
 
@@ -231,7 +232,7 @@ export default function EditNote() {
               <option value="false">Private</option>
               <option value="true">Public</option>
             </select>
-            <div className="form-text small">Public notes appear on your public profile and in Explore.</div>
+            <div className="form-text small">Public notes appear on your public profile and in Community.</div>
           </div>
           <div className="mb-4">
             <label className="form-label">Update File or Link (optional)</label>

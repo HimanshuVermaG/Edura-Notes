@@ -411,7 +411,7 @@ export default function AdminDashboard() {
                               <div>
                                 <div className="d-flex align-items-center gap-2 mb-2">
                                   <h4 className="fw-bold h6 mb-0" style={{ color: 'var(--edura-text)' }}>{s.name}</h4>
-                                  {s.code && <span className="badge border" style={{ background: 'var(--edura-bg)', color: 'var(--edura-primary)' }}>{s.code}</span>}
+                                  {s.code && <span className="badge border" style={{ background: 'var(--edura-bg)', color: 'var(--edura-primary-text)' }}>{s.code}</span>}
                                   {s.category && <span className="badge border" style={{ background: 'var(--edura-bg)', color: 'var(--edura-text)' }}>{s.category}</span>}
                                 </div>
                                 <p className="small text-muted mb-3">{s.description || 'No description provided.'}</p>

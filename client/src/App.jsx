@@ -16,10 +16,13 @@ import AdminUsers from './pages/admin/AdminUsers';
 import AdminUserDetail from './pages/admin/AdminUserDetail';
 import AdminNoteView from './pages/admin/AdminNoteView';
 import SignIn from './pages/SignIn';
+import Home from './pages/Home';
+import NotFound from './pages/NotFound';
+import { Help, Privacy, Terms } from './pages/InfoPages';
 
 function DashboardRedirect() {
   const { isAuthenticated } = useAuth();
-  return <Navigate to={isAuthenticated ? '/dashboard' : '/community'} replace />;
+  return isAuthenticated ? <Navigate to="/dashboard" replace /> : <Home />;
 }
 
 export default function App() {
@@ -39,6 +42,9 @@ export default function App() {
       <Route path="/view/note/:id" element={<PublicNoteView />} />
       <Route path="/community" element={<Community />} />
       <Route path="/score-calculator" element={<ScoreCalculator />} />
+      <Route path="/privacy" element={<Privacy />} />
+      <Route path="/terms" element={<Terms />} />
+      <Route path="/help" element={<Help />} />
       <Route path="/explore" element={<Navigate to="/community" replace />} />
       <Route path="/home" element={<Navigate to="/dashboard" replace />} />
       <Route
@@ -76,7 +82,7 @@ export default function App() {
       />
 
       <Route path="/" element={<DashboardRedirect />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<NotFound />} />
     </Routes>
   );
 }

@@ -13,16 +13,11 @@ import { OAuth2Client } from 'google-auth-library';
 import Annotation from '../models/Annotation.js';
 import Comment from '../models/Comment.js';
 import CommunitySpace from '../models/CommunitySpace.js';
-import CommunityVote from '../models/CommunityVote.js';
 import Folder from '../models/Folder.js';
 import Note from '../models/Note.js';
 import User from '../models/User.js';
 import { getUploadPath } from '../middleware/uploadMiddleware.js';
-import {
-  backfillLegacyCommunityVotes,
-  clearLegacyCommunityVotes,
-  verifyLegacyCommunityVotes,
-} from '../lib/communityVoteMigration.js';
+import { removeCommunityVoteData } from '../lib/removeCommunityVotes.js';
 
 const TEST_SECRET = 'note-visibility-test-secret';
 const FILE_NAME = `visibility-fixture-${process.pid}.pdf`;
@@ -82,9 +77,7 @@ before(async () => {
   process.env.VERCEL = '1';
   process.env.JWT_SECRET = TEST_SECRET;
   process.env.MONGODB_URI = mongoUri;
-  process.env.COMMUNITY_VOTE_STORAGE = 'collection';
   process.env.GOOGLE_CLIENT_ID = 'test-google-client';
-  delete process.env.COMMUNITY_VOTES_PAUSED;
 
   mongoProcess = spawn('mongod', [
     '--dbpath', mongoDirectory,
@@ -118,7 +111,6 @@ beforeEach(async () => {
   await Promise.all([
     Annotation.deleteMany({}),
     Comment.deleteMany({}),
-    CommunityVote.deleteMany({}),
     Note.deleteMany({}),
     Folder.deleteMany({}),
     CommunitySpace.deleteMany({}),
@@ -247,15 +239,12 @@ test('bookmarks and Community feeds/actions filter by active visibility', async 
   assert.equal(page.status, 200);
   assert.deepEqual(page.body.notes.map((note) => String(note._id)), [String(approvedCommunity._id)]);
   assert.equal(page.body.notes[0].votes, undefined);
-  assert.equal(page.body.notes[0].score, 0);
-  assert.equal(page.body.notes[0].userVote, 0);
+  assert.equal(page.body.notes[0].score, undefined);
+  assert.equal(page.body.notes[0].userVote, undefined);
 
-  const vote = await request(app).post('/api/community-spaces/vote').set(auth(viewerToken)).send({ noteId: trashedApproved._id, value: 1 });
+  // Voting was removed: the endpoint no longer exists.
+  const vote = await request(app).post('/api/community-spaces/vote').set(auth(viewerToken)).send({ noteId: approvedCommunity._id, value: 1 });
   assert.equal(vote.status, 404);
-  process.env.COMMUNITY_VOTES_PAUSED = 'true';
-  const pausedVote = await request(app).post('/api/community-spaces/vote').set(auth(viewerToken)).send({ noteId: approvedCommunity._id, value: 1 });
-  delete process.env.COMMUNITY_VOTES_PAUSED;
-  assert.equal(pausedVote.status, 503);
   const comments = await request(app).get(`/api/community-spaces/notes/${trashedApproved._id}/comments`);
   assert.equal(comments.status, 404);
   const activeComments = await request(app).get(`/api/community-spaces/notes/${approvedCommunity._id}/comments`);
@@ -266,14 +255,6 @@ test('bookmarks and Community feeds/actions filter by active visibility', async 
     .set(auth(adminToken));
   assert.equal(adminNotes.status, 200);
   assert.deepEqual(adminNotes.body.map((note) => String(note._id)), [String(approvedCommunity._id)]);
-  const activeVote = await request(app).post('/api/community-spaces/vote').set(auth(viewerToken)).send({ noteId: approvedCommunity._id, value: 1 });
-  assert.equal(activeVote.status, 200);
-  const changedVote = await request(app).post('/api/community-spaces/vote').set(auth(viewerToken)).send({ noteId: approvedCommunity._id, value: -1 });
-  assert.deepEqual(changedVote.body, { score: -1, userVote: -1 });
-  assert.equal(await CommunityVote.countDocuments({ noteId: approvedCommunity._id, userId: viewer._id }), 1);
-  const votedNote = await request(app).get(`/api/community-spaces/notes/${approvedCommunity._id}`).set(auth(viewerToken));
-  assert.equal(votedNote.body.score, -1);
-  assert.equal(votedNote.body.userVote, -1);
   const activeComment = await request(app)
     .post(`/api/community-spaces/notes/${approvedCommunity._id}/comments`)
     .set(auth(viewerToken))
@@ -350,7 +331,7 @@ test('Community topic pages use stable ordering, limit note payloads, and keep d
     [...created].reverse().map((note) => String(note._id)),
   );
   assert.equal(first.body.notes[0].votes, undefined);
-  assert.equal(first.body.notes[0].score, 0);
+  assert.equal(first.body.notes[0].score, undefined);
   const outOfRange = await request(app).get(`/api/community-spaces/${space._id}/notes?topic=General&page=999999&limit=20`);
   assert.equal(outOfRange.status, 200);
   assert.deepEqual(outOfRange.body.notes, []);
@@ -361,40 +342,32 @@ test('Community topic pages use stable ordering, limit note payloads, and keep d
     .set(auth(viewerToken));
   assert.equal(direct.status, 200);
   assert.equal(String(direct.body._id), String(created[0]._id));
-  assert.equal(direct.body.userVote, 0);
+  assert.equal(direct.body.userVote, undefined);
 
   const pending = await makeNote({ communitySpaceId: space._id, communityTopic: 'General', status: 'pending' });
   assert.equal((await request(app).get(`/api/community-spaces/notes/${pending._id}`)).status, 404);
 });
 
-test('Community vote migration is repeatable, preserves the last legacy vote, and verifies before cleanup', async () => {
-  const note = await makeNote({
-    communitySpaceId: space._id,
-    votes: [
-      { userId: viewer._id, value: 1 },
-      { userId: viewer._id, value: -1 },
-      { userId: owner._id, value: 1 },
-    ],
-  });
+test('vote cleanup reports stored vote data on a dry run and deletes it only with apply', async () => {
+  const { db } = mongoose.connection;
+  const note = await makeNote({ communitySpaceId: space._id });
+  await db.collection('notes').updateOne({ _id: note._id }, { $set: { votes: [{ userId: viewer._id, value: 1 }] } });
+  await db.collection('communityvotes').insertOne({ noteId: note._id, userId: viewer._id, value: -1 });
 
-  const dryRun = await backfillLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote });
-  assert.equal(dryRun.summary.mode, 'dry-run');
-  assert.equal(dryRun.summary.votes, 2);
-  assert.equal(await CommunityVote.countDocuments({}), 0);
+  const dryRun = await removeCommunityVoteData({ db });
+  assert.deepEqual(dryRun, { mode: 'dry-run', communityVotes: 1, notesWithLegacyVotes: 1 });
+  assert.equal(await db.collection('communityvotes').countDocuments(), 1);
+  assert.ok((await db.collection('notes').findOne({ _id: note._id })).votes);
 
-  const applied = await backfillLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote, apply: true });
-  assert.equal(applied.summary.votes, 2);
-  const repeated = await backfillLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote, apply: true });
-  assert.equal(repeated.summary.votes, 2);
-  assert.equal(await CommunityVote.countDocuments({ noteId: note._id }), 2);
-  assert.equal((await CommunityVote.findOne({ noteId: note._id, userId: viewer._id })).value, -1);
+  const applied = await removeCommunityVoteData({ db, apply: true });
+  assert.deepEqual(applied, { mode: 'apply', communityVotes: 1, notesWithLegacyVotes: 1 });
+  assert.equal((await db.listCollections({ name: 'communityvotes' }).toArray()).length, 0);
+  const cleaned = await db.collection('notes').findOne({ _id: note._id });
+  assert.equal(cleaned.votes, undefined);
+  assert.equal(cleaned.title, note.title);
 
-  const verified = await verifyLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote });
-  assert.equal(verified.ok, true);
-  const cleanup = await clearLegacyCommunityVotes({ NoteModel: Note, CommunityVoteModel: CommunityVote });
-  assert.equal(cleanup.ok, true);
-  assert.equal((await Note.collection.findOne({ _id: note._id })).votes, undefined);
-  assert.equal(await CommunityVote.countDocuments({ noteId: note._id }), 2);
+  const repeated = await removeCommunityVoteData({ db, apply: true });
+  assert.deepEqual(repeated, { mode: 'apply', communityVotes: 0, notesWithLegacyVotes: 0 });
 });
 
 test('Community comments return chronological cursor pages and reject malformed cursors', async () => {
@@ -422,6 +395,17 @@ test('Community comments return chronological cursor pages and reject malformed 
   assert.equal(olderPage.body.items[0].text, 'Comment 0');
   assert.equal(olderPage.body.hasMore, false);
   assert.equal((await request(app).get(`/api/community-spaces/notes/${note._id}/comments?before=invalid`)).status, 400);
+});
+
+test('notes list includes the Community space name so My Files can show review status', async () => {
+  await makeNote({ title: 'Contributed note', communitySpaceId: space._id, communityTopic: 'General', status: 'pending' });
+  await makeNote({ title: 'Personal note' });
+  const res = await request(app).get('/api/notes?limit=10').set(auth(ownerToken));
+  assert.equal(res.status, 200);
+  const byTitle = Object.fromEntries(res.body.notes.map((note) => [note.title, note]));
+  assert.equal(byTitle['Contributed note'].communitySpaceId.name, space.name);
+  assert.equal(byTitle['Contributed note'].status, 'pending');
+  assert.equal(byTitle['Personal note'].communitySpaceId ?? null, null);
 });
 
 test('recent note sorting uses upload time, paginates consistently, and excludes Trash', async () => {
@@ -470,7 +454,6 @@ test('recent note sorting uses upload time, paginates consistently, and excludes
 test('storage usage includes notes in Trash until permanent deletion and accepts a zero-byte limit', async () => {
   await makeNote({ title: 'Active storage item', size: 1200 });
   const trashed = await makeNote({ title: 'Trashed storage item', size: 800, deletedAt: new Date(), communitySpaceId: space._id, communityTopic: 'General' });
-  await CommunityVote.create({ noteId: trashed._id, userId: viewer._id, value: 1 });
   await makeNote({
     title: 'Legacy stored item missing size',
     fileName: 'notes-app/legacy-item',
@@ -496,7 +479,6 @@ test('storage usage includes notes in Trash until permanent deletion and accepts
     .delete(`/api/notes/trash/purge/${trashed._id}`)
     .set(auth(ownerToken));
   assert.equal(purged.status, 200);
-  assert.equal(await CommunityVote.countDocuments({ noteId: trashed._id }), 0);
   const afterPurge = await request(app).get('/api/notes/storage').set(auth(ownerToken));
   assert.equal(afterPurge.body.usedBytes, 1200);
   assert.equal(afterPurge.body.unmeasuredCount, 1);
@@ -531,14 +513,12 @@ test('Trash listing expires notes after 30 days and supports restore, purge, and
     communitySpaceId: space._id,
     communityTopic: 'General',
   });
-  await CommunityVote.create({ noteId: expired._id, userId: viewer._id, value: -1 });
   const retained = await makeNote({ title: 'Retained trash item', deletedAt: new Date() });
 
   const listed = await request(app).get('/api/notes/trash/list').set(auth(ownerToken));
   assert.equal(listed.status, 200);
   assert.deepEqual(listed.body.map((note) => String(note._id)), [String(retained._id)]);
   assert.equal(await Note.findById(expired._id), null);
-  assert.equal(await CommunityVote.countDocuments({ noteId: expired._id }), 0);
 
   const restored = await request(app).put(`/api/notes/trash/restore/${retained._id}`).set(auth(ownerToken));
   assert.equal(restored.status, 200);
@@ -547,21 +527,16 @@ test('Trash listing expires notes after 30 days and supports restore, purge, and
   assert.ok(restoredNote.folderId);
 
   const purged = await makeNote({ title: 'Purge this item', deletedAt: new Date() });
-  await CommunityVote.create({ noteId: purged._id, userId: viewer._id, value: 1 });
   const purgeResponse = await request(app).delete(`/api/notes/trash/purge/${purged._id}`).set(auth(ownerToken));
   assert.equal(purgeResponse.status, 200);
   assert.equal(await Note.findById(purged._id), null);
-  assert.equal(await CommunityVote.countDocuments({ noteId: purged._id }), 0);
 
   const emptyA = await makeNote({ title: 'Empty item A', deletedAt: new Date() });
   const emptyB = await makeNote({ title: 'Empty item B', deletedAt: new Date() });
-  await CommunityVote.create({ noteId: emptyA._id, userId: viewer._id, value: 1 });
-  await CommunityVote.create({ noteId: emptyB._id, userId: viewer._id, value: -1 });
   const emptyResponse = await request(app).post('/api/notes/trash/empty').set(auth(ownerToken));
   assert.equal(emptyResponse.status, 200);
   assert.equal(await Note.findById(emptyA._id), null);
   assert.equal(await Note.findById(emptyB._id), null);
-  assert.equal(await CommunityVote.countDocuments({ noteId: { $in: [emptyA._id, emptyB._id] } }), 0);
 });
 
 test('annotations require an active note visible to the requesting owner or public viewer', async () => {
@@ -921,6 +896,26 @@ test('public profile omits folders that hold no public notes', async () => {
   assert.ok(names.includes('Root'));
   assert.ok(names.includes('Uncategorized'));
   assert.ok(!names.includes('Secret plans'));
+});
+
+test('Drive file proxy maps Google Drive failures to 404, 403, and 502', async (t) => {
+  const note = await makeNote({
+    isPublic: true,
+    driveLink: 'https://drive.google.com/file/d/1234567890123456789012345/view',
+  });
+  const cases = [
+    [async () => new Response('missing', { status: 404 }), 404, 'This file was removed from Google Drive.'],
+    [async () => new Response('denied', { status: 403 }), 403, "This Google Drive file isn't shared publicly."],
+    [async () => new Response('<html>sign in</html>', { status: 200, headers: { 'content-type': 'text/html' } }), 403, "This Google Drive file isn't shared publicly."],
+    [async () => { throw new TypeError('fetch failed'); }, 502, 'Google Drive could not be reached. Try again.'],
+  ];
+  for (const [impl, status, message] of cases) {
+    const mocked = t.mock.method(globalThis, 'fetch', impl);
+    const res = await request(app).get(`/api/public/notes/${note._id}/file`);
+    mocked.mock.restore();
+    assert.equal(res.status, status);
+    assert.equal(res.body.message, message);
+  }
 });
 
 test('malformed ids in route params return 404 JSON', async () => {

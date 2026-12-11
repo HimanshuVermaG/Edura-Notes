@@ -3,6 +3,7 @@ import { Link, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import Layout from '../components/Layout';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
+import { NotebookPen } from 'lucide-react';
 import { useSeo } from '../utils/seo';
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
@@ -319,9 +320,7 @@ export default function SignIn() {
             <div className="edura-auth-deco-blob edura-auth-deco-blob-2" />
             <div className="edura-auth-deco-blob edura-auth-deco-blob-3" />
             <div className="edura-auth-panel-deco-inner">
-              <svg width="56" height="56" viewBox="0 0 24 24" fill="rgba(255,255,255,0.9)" style={{ marginBottom: '1rem' }}>
-                <path d="M5 13.18v4L12 21l7-3.82v-4L12 17l-7-3.82zM12 3L1 9l11 6 9-4.91V17h2V9L12 3z" />
-              </svg>
+              <NotebookPen size={56} strokeWidth={1.75} aria-hidden="true" style={{ color: 'rgba(255,255,255,0.9)', marginBottom: '1rem' }} />
               <h2>Notes Handling</h2>
               <p>Securely store, organize, and share your academic &amp; professional documents.</p>
               <div style={{ marginTop: '1.5rem', display: 'flex', flexDirection: 'column', gap: '0.6rem', fontSize: '0.875rem', color: 'rgba(255,255,255,0.8)' }}>

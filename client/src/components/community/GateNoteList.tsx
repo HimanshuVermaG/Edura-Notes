@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, FileText, Loader2, Star, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, FileText, Loader2, Star, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
-import { communityPageNumbers, optimisticCommunityVote } from '../../utils/communityFeed';
+import { communityPageNumbers } from '../../utils/communityFeed';
+import TableSkeleton from '../TableSkeleton';
 
 interface GateNoteListProps {
   notes: any[];
@@ -38,49 +39,9 @@ export default function GateNoteList({
   loading,
   error,
 }: GateNoteListProps) {
-  const [voteOverrides, setVoteOverrides] = useState<Record<string, { score: number; userVote: number }>>({});
-  const [votingIds, setVotingIds] = useState<string[]>([]);
   const [removingIds, setRemovingIds] = useState<string[]>([]);
-  const voteOverridesRef = useRef(voteOverrides);
   const bookmarkSet = useMemo(() => new Set(bookmarks), [bookmarks]);
   const pageNumbers = useMemo(() => communityPageNumbers(page, totalPages), [page, totalPages]);
-
-  useEffect(() => {
-    voteOverridesRef.current = voteOverrides;
-  }, [voteOverrides]);
-
-  useEffect(() => {
-    const visibleIds = new Set(notes.map((note) => String(note._id || note.id)));
-    const next = Object.fromEntries(Object.entries(voteOverridesRef.current).filter(([id]) => visibleIds.has(id)));
-    voteOverridesRef.current = next;
-    setVoteOverrides(next);
-  }, [notes]);
-
-  const updateVoteOverride = useCallback((noteId: string, value: { score: number; userVote: number }) => {
-    const next = { ...voteOverridesRef.current, [noteId]: value };
-    voteOverridesRef.current = next;
-    setVoteOverrides(next);
-  }, []);
-
-  const handleVote = useCallback(async (note: any, nextUserVote: number) => {
-    if (!currentUser) return;
-    const noteId = String(note._id || note.id);
-    const previous = voteOverridesRef.current[noteId] || { score: note.score || 0, userVote: note.userVote || 0 };
-    updateVoteOverride(noteId, optimisticCommunityVote(previous.score, previous.userVote, nextUserVote));
-    setVotingIds((ids) => [...ids, noteId]);
-    try {
-      const result = await api('/community-spaces/vote', {
-        method: 'POST',
-        body: JSON.stringify({ noteId, value: nextUserVote }),
-      });
-      updateVoteOverride(noteId, result);
-    } catch (error) {
-      console.error('Vote failed:', error);
-      updateVoteOverride(noteId, previous);
-    } finally {
-      setVotingIds((ids) => ids.filter((id) => id !== noteId));
-    }
-  }, [currentUser, updateVoteOverride]);
 
   const handleRemove = useCallback(async (note: any) => {
     if (!window.confirm('Remove this file from the community? It will remain in your personal files.')) return;
@@ -105,10 +66,9 @@ export default function GateNoteList({
           <button type="button" className="btn btn-sm btn-outline-danger flex-shrink-0" onClick={onRefresh}>Retry</button>
         </div>
       )}
-      {loading && notes.length === 0 && (
-        <div className="community-state-message" role="status">
-          <Loader2 size={18} className="spinner-border spinner-border-sm" aria-hidden="true" /> Loading notes…
-        </div>
+      {/* Placeholder on every load, so a previous topic's notes never show under the new heading. */}
+      {loading && (
+        <TableSkeleton headers={['Name', 'Contributor', 'Date added', '']} label="Loading notes…" className="community-table community-note-table" />
       )}
       {!loading && !error && notes.length === 0 && (
         <div className="drive-empty-state community-empty-state">
@@ -116,7 +76,7 @@ export default function GateNoteList({
           <span>Check another topic or contribute a note to get the conversation started.</span>
         </div>
       )}
-      {notes.length > 0 && (
+      {!loading && notes.length > 0 && (
         <div className="drive-file-table-wrap community-table-wrap">
           <table className="drive-file-table community-table community-note-table">
             <thead>
@@ -124,14 +84,12 @@ export default function GateNoteList({
                 <th scope="col">Name</th>
                 <th scope="col">Contributor</th>
                 <th scope="col">Date added</th>
-                <th scope="col">Votes</th>
                 <th scope="col"><span className="visually-hidden">Actions</span></th>
               </tr>
             </thead>
             <tbody>
               {notes.map((note) => {
                 const noteId = String(note._id || note.id);
-                const vote = voteOverrides[noteId] || { score: note.score || 0, userVote: note.userVote || 0 };
                 const author = typeof note.userId === 'object' ? note.userId : null;
                 const authorId = author?._id || note.userId;
                 const isOwner = Boolean(currentUser && authorId && String(authorId) === String(currentUser._id));
@@ -140,7 +98,7 @@ export default function GateNoteList({
                 return (
                   <tr key={noteId} className="drive-file-row community-note-row">
                     <td>
-                      <button type="button" className="drive-file-name-button community-note-name" onClick={() => handleSelectNote(note)}>
+                      <button type="button" className="drive-file-name-button community-note-name" title={title} onClick={() => handleSelectNote(note)}>
                         <FileText size={20} strokeWidth={1.8} aria-hidden="true" />
                         <span className="drive-file-name-copy">
                           <span className="drive-file-name">{title}</span>
@@ -157,17 +115,6 @@ export default function GateNoteList({
                       ) : <span className="community-note-author">Community member</span>}
                     </td>
                     <td><time dateTime={note.createdAt || undefined}>{formatDate(note.createdAt)}</time></td>
-                    <td>
-                      <div className="community-vote-controls" aria-label={`Vote score ${vote.score}`}>
-                        <button type="button" className={`community-vote-button ${vote.userVote === 1 ? 'active-upvote' : ''}`} onClick={() => handleVote(note, vote.userVote === 1 ? 0 : 1)} disabled={!currentUser || votingIds.includes(noteId)} title={currentUser ? 'Upvote' : 'Sign in to vote'} aria-label={`Upvote ${title}`}>
-                          <ThumbsUp size={15} aria-hidden="true" />
-                        </button>
-                        <span className="community-vote-score">{vote.score}</span>
-                        <button type="button" className={`community-vote-button ${vote.userVote === -1 ? 'active-downvote' : ''}`} onClick={() => handleVote(note, vote.userVote === -1 ? 0 : -1)} disabled={!currentUser || votingIds.includes(noteId)} title={currentUser ? 'Downvote' : 'Sign in to vote'} aria-label={`Downvote ${title}`}>
-                          <ThumbsDown size={15} aria-hidden="true" />
-                        </button>
-                      </div>
-                    </td>
                     <td>
                       <div className="drive-file-actions">
                         <button type="button" className={`drive-file-action ${isBookmarked ? 'bookmarked' : ''}`} onClick={() => toggleBookmark(noteId)} aria-label={`${isBookmarked ? 'Remove bookmark from' : 'Bookmark'} ${title}`} aria-pressed={isBookmarked} title={isBookmarked ? 'Remove bookmark' : 'Bookmark'}>

@@ -33,7 +33,3 @@ export function communityPageNumbers(page, totalPages) {
     .filter((pageNumber) => pageNumber > 1 && pageNumber < totalPages);
   return [...new Set([1, totalPages, ...nearby])].sort((left, right) => left - right);
 }
-
-export function optimisticCommunityVote(score, currentVote, nextVote) {
-  return { score: score + nextVote - currentVote, userVote: nextVote };
-}

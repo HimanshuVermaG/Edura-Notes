@@ -330,8 +330,9 @@ a:focus-visible,
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
-textarea:focus-visible {
-  outline: 2px solid var(--edura-primary);
+textarea:focus-visible,
+[tabindex]:not([tabindex="-1"]):focus-visible {
+  outline: 2px solid var(--edura-primary-text);
   outline-offset: 2px;
 }
 
@@ -411,7 +412,7 @@ textarea:focus-visible {
 }
 
 .edura-header .navbar-brand-icon {
-  color: var(--edura-primary);
+  color: var(--edura-primary-text);
   display: inline-flex;
 }
 
@@ -1021,7 +1022,7 @@ textarea:focus-visible {
 .upload-file-dropzone {
   border: 2px dashed var(--edura-border);
   border-radius: var(--edura-radius);
-  background: #f8f9fa;
+  background: var(--edura-bg);
   padding: 2rem;
   min-height: 220px;
   display: flex;
@@ -3192,9 +3193,11 @@ body:has(.community-layout) {
 }
 
 .community-sidebar-topic-name {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  text-align: left;
 }
 
 .community-sidebar-back {
@@ -3377,7 +3380,7 @@ body:has(.community-layout) {
 
 .community-note-table th:nth-child(1),
 .community-note-table td:nth-child(1) {
-  width: 28%;
+  width: 46%;
 }
 
 .community-note-table th:nth-child(2),
@@ -3392,17 +3395,7 @@ body:has(.community-layout) {
 
 .community-note-table th:nth-child(4),
 .community-note-table td:nth-child(4) {
-  width: 15%;
-}
-
-.community-note-table th:nth-child(5),
-.community-note-table td:nth-child(5) {
-  width: 21%;
-}
-
-.community-note-table th:first-child,
-.community-note-table td:first-child {
-  width: 28%;
+  width: 18%;
 }
 
 .community-space-name,
@@ -3487,51 +3480,6 @@ body:has(.community-layout) {
 .community-note-avatar {
   width: 26px;
   height: 26px;
-}
-
-.community-vote-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2rem;
-}
-
-.community-vote-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.9rem;
-  height: 1.9rem;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--edura-text-muted);
-  cursor: pointer;
-}
-
-.community-vote-button:hover:not(:disabled),
-.community-vote-button.active-upvote {
-  background: rgba(21, 128, 61, 0.1);
-  color: #15803d;
-}
-
-.community-vote-button.active-downvote {
-  background: rgba(220, 38, 38, 0.1);
-  color: #dc2626;
-}
-
-.community-vote-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-.community-vote-score {
-  min-width: 1.5rem;
-  color: var(--edura-text);
-  font-size: 0.82rem;
-  font-weight: 700;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
 }
 
 .community-note-open {
@@ -3643,7 +3591,6 @@ body:has(.community-layout) {
 
 .community-contributor-link:focus-visible,
 .community-note-open:focus-visible,
-.community-vote-button:focus-visible,
 .community-table button:focus-visible,
 .community-table a:focus-visible {
   outline: 2px solid var(--edura-primary);
@@ -4291,6 +4238,10 @@ body:has(.community-layout) {
   background-size: 200% 100%;
   animation: eduraPulse 1.5s ease infinite;
   border-radius: var(--edura-radius-sm);
+}
+
+[data-theme="dark"] .edura-skeleton {
+  background-image: linear-gradient(90deg, var(--edura-border) 25%, rgba(255, 255, 255, 0.06) 50%, var(--edura-border) 75%);
 }
 
 .edura-skeleton-circle {
@@ -5794,8 +5745,13 @@ body:has(.community-layout) {
     padding: 0.4rem 0.6rem;
   }
 
+  .fullscreen-pdf-bar {
+    flex-wrap: wrap;
+  }
+
+  /* Give the title its own row so it isn't cut to a few letters. */
   .fullscreen-pdf-title {
-    flex: 1 1 auto;
+    flex: 1 0 100%;
     min-width: 0;
     max-width: none;
     font-size: 0.9rem;
@@ -5839,5 +5795,535 @@ body:has(.community-layout) {
   .community-sidebar .community-sidebar-navigation {
     flex-wrap: wrap;
     overflow-x: visible;
+  }
+}
+
+/* UI audit fixes: dark-mode contrast, breadcrumbs, touch targets, admin table. */
+[data-theme="dark"] .edura-header .navbar-brand,
+[data-theme="dark"] .edura-header .nav-link:hover,
+[data-theme="dark"] .edura-header .nav-link.active {
+  color: #8ea2ff !important;
+}
+
+[data-theme="dark"] .navbar-toggler {
+  border-color: var(--edura-border);
+}
+
+[data-theme="dark"] .navbar-toggler-icon {
+  filter: invert(1);
+}
+
+[data-theme="dark"] .form-control::placeholder {
+  color: var(--edura-text-muted);
+  opacity: 1;
+}
+
+/* The root crumb ("My Files", "Community") is short: never squeeze it. */
+.drive-breadcrumbs > .drive-breadcrumb-link {
+  flex: 0 0 auto;
+  max-width: none;
+}
+
+@media (max-width: 767px) {
+  .drive-file-table .btn-sm,
+  .admin-stack-table .btn-sm {
+    min-height: 2.5rem;
+  }
+
+  .edura-footer a {
+    display: inline-block;
+    padding-block: 0.35rem;
+  }
+
+  .admin-stack-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .admin-stack-table,
+  .admin-stack-table tbody {
+    display: block;
+  }
+
+  .admin-stack-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.15rem 0.75rem;
+    padding: 0.65rem 0.75rem;
+    border-bottom: 1px solid var(--edura-border);
+  }
+
+  .admin-stack-table td {
+    padding: 0;
+    border: 0;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--edura-text-muted);
+    font-size: 0.85rem;
+  }
+
+  .admin-stack-table td:first-child {
+    flex: 1 1 100%;
+    color: var(--edura-text);
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
+  .admin-stack-table td:nth-child(2) {
+    flex: 1 1 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .admin-stack-table td:last-child {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 767px) {
+  /* Stacked phone rows: drop the desktop column widths so dates stay on one line. */
+  .community-note-table td:nth-child(n) {
+    width: auto;
+    white-space: nowrap;
+  }
+
+  .community-note-table td:first-child {
+    white-space: normal;
+  }
+}
+
+/* Admin panel in dark mode: replace the hard-coded light surfaces. */
+[data-theme="dark"] .admin-main {
+  background: var(--edura-bg);
+}
+
+[data-theme="dark"] .admin-topbar {
+  background: var(--edura-card-bg);
+  border-bottom-color: var(--edura-border);
+  color: var(--edura-text);
+}
+
+[data-theme="dark"] .admin-topbar-user {
+  color: var(--edura-text-muted);
+}
+
+[data-theme="dark"] .admin-card.card {
+  border-color: var(--edura-border);
+}
+
+[data-theme="dark"] .admin-page .table {
+  --bs-table-border-color: var(--edura-border);
+}
+
+[data-theme="dark"] .admin-page .table tbody tr:hover {
+  background: rgba(142, 162, 255, 0.08);
+}
+
+/* Landing page for signed-out visitors */
+.home-hero {
+  max-width: 760px;
+  margin: 2rem auto 2.5rem;
+  text-align: center;
+}
+
+.home-hero-title {
+  color: var(--edura-text);
+  font-size: clamp(2rem, 5vw, 3rem);
+  font-weight: 800;
+  line-height: 1.15;
+  margin-bottom: 1rem;
+}
+
+.home-hero-text {
+  color: var(--edura-text-muted);
+  font-size: 1.125rem;
+  margin-bottom: 1.75rem;
+}
+
+.home-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+}
+
+.home-features {
+  margin-bottom: 2rem;
+}
+
+.home-feature {
+  padding: 1.5rem;
+}
+
+.home-feature-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin-bottom: 1rem;
+  border-radius: 0.75rem;
+  background: var(--edura-sidebar-active-bg);
+  color: var(--edura-primary);
+}
+
+.home-feature-title {
+  color: var(--edura-text);
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.home-feature-text {
+  color: var(--edura-text-muted);
+  margin-bottom: 0;
+}
+
+@media (max-width: 575px) {
+  .home-hero {
+    margin-top: 1rem;
+  }
+
+  .home-hero-actions .btn {
+    flex: 1 1 100%;
+  }
+}
+
+/* Help, Privacy and Terms pages */
+.info-page {
+  max-width: 760px;
+  margin: 0 auto 2rem;
+  color: var(--edura-text);
+}
+
+.info-page h2 {
+  margin-top: 1.75rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.info-page p,
+.info-page li {
+  line-height: 1.65;
+}
+
+.info-page-updated {
+  color: var(--edura-text-muted);
+  font-size: 0.9rem;
+}
+
+/* Manage: phone-only tabs that show one pane at a time. */
+.manage-mobile-tabs {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .manage-mobile-tabs {
+    display: flex;
+    gap: 0.25rem;
+    margin-bottom: 1rem;
+    padding: 0.25rem;
+    border: 1px solid var(--edura-border);
+    border-radius: 999px;
+    background: var(--edura-card-bg);
+  }
+
+  .manage-mobile-tab {
+    flex: 1;
+    min-height: 2.5rem;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--edura-text-muted);
+    font-weight: 600;
+  }
+
+  .manage-mobile-tab.active {
+    background: var(--edura-primary);
+    color: #fff;
+  }
+
+  .manage-mobile-tab:focus-visible {
+    outline: 2px solid var(--edura-primary);
+    outline-offset: 2px;
+  }
+
+  .manage-tab-upload .manage-pane-notes,
+  .manage-tab-notes .manage-pane-upload {
+    display: none;
+  }
+
+  /* My Files sidebar: storage on one compact row with the bar underneath. */
+  .myfiles-storage {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    column-gap: 0.75rem;
+    row-gap: 0.4rem;
+    padding-top: 0.75rem;
+  }
+
+  .myfiles-storage-heading {
+    margin-bottom: 0;
+  }
+
+  .myfiles-storage-usage {
+    order: 1;
+    margin: 0;
+    text-align: right;
+  }
+
+  .myfiles-storage-progress {
+    order: 2;
+    grid-column: 1 / -1;
+  }
+
+  .myfiles-storage > p:not(.myfiles-storage-usage) {
+    order: 3;
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+
+  .myfiles-storage-note {
+    display: none;
+  }
+
+  /* At the My Files root the breadcrumb only repeats the page heading. */
+  .drive-breadcrumbs:has(> :only-child) {
+    display: none;
+  }
+}
+
+/* Public viewer: details panel opened from the Info button. */
+.fullscreen-pdf-details {
+  flex-shrink: 0;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 0.75rem 1rem;
+  background: rgba(0, 0, 0, 0.78);
+  color: #fff;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.fullscreen-pdf-details-title {
+  margin: 0 0 0.25rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.fullscreen-pdf-details-meta {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 0.85rem;
+}
+
+.fullscreen-pdf-details-meta a {
+  color: #8ea2ff;
+  pointer-events: auto;
+}
+
+.fullscreen-pdf-details-text {
+  margin: 0.5rem 0 0;
+  font-size: 0.9rem;
+  white-space: pre-wrap;
+}
+
+/* Dark mode: the navy primary is too dark for text on dark surfaces, so
+   outline buttons and primary-coloured text use lighter tints instead. */
+:root {
+  --edura-primary-text: var(--edura-primary);
+}
+
+[data-theme="dark"] {
+  --edura-primary-text: #8ea2ff;
+}
+
+[data-theme="dark"] .btn-outline-primary {
+  --bs-btn-color: #8ea2ff;
+  --bs-btn-border-color: #8ea2ff;
+  --bs-btn-hover-color: #0f172a;
+  --bs-btn-hover-bg: #8ea2ff;
+  --bs-btn-hover-border-color: #8ea2ff;
+  --bs-btn-active-color: #0f172a;
+  --bs-btn-active-bg: #8ea2ff;
+  --bs-btn-active-border-color: #8ea2ff;
+  --bs-btn-disabled-color: #8ea2ff;
+  --bs-btn-disabled-border-color: #8ea2ff;
+}
+
+[data-theme="dark"] .btn-outline-danger {
+  --bs-btn-color: #f87171;
+  --bs-btn-border-color: #f87171;
+  --bs-btn-hover-color: #0f172a;
+  --bs-btn-hover-bg: #f87171;
+  --bs-btn-hover-border-color: #f87171;
+  --bs-btn-active-color: #0f172a;
+  --bs-btn-active-bg: #f87171;
+  --bs-btn-active-border-color: #f87171;
+}
+
+[data-theme="dark"] .btn-outline-secondary {
+  --bs-btn-color: #cbd5e1;
+  --bs-btn-border-color: #64748b;
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: #334155;
+  --bs-btn-hover-border-color: #64748b;
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: #334155;
+  --bs-btn-active-border-color: #64748b;
+}
+
+/* Page not found */
+.not-found-page {
+  max-width: 560px;
+  margin: 3rem auto;
+  text-align: center;
+}
+
+.not-found-code {
+  margin: 0;
+  color: var(--edura-primary-text);
+  font-size: 4rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.not-found-text {
+  color: var(--edura-text-muted);
+  margin-bottom: 1.5rem;
+}
+
+.not-found-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+/* Skip link: hidden until a keyboard user tabs to it. */
+.skip-link {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 2000;
+  padding: 0.5rem 1rem;
+  border-radius: var(--edura-radius);
+  background: var(--edura-primary);
+  color: #fff;
+  font-weight: 600;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+  color: #fff;
+}
+
+#main-content:focus {
+  outline: none;
+}
+
+/* Community review status on the owner's notes in My Files. */
+.note-status-badge {
+  display: inline-block;
+  align-self: flex-start;
+  margin-top: 0.25rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.5;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-status-pending {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.note-status-approved {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.note-status-rejected {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+[data-theme="dark"] .note-status-pending {
+  background: rgba(251, 191, 36, 0.15);
+  color: #fcd34d;
+}
+
+[data-theme="dark"] .note-status-approved {
+  background: rgba(74, 222, 128, 0.15);
+  color: #86efac;
+}
+
+[data-theme="dark"] .note-status-rejected {
+  background: rgba(248, 113, 113, 0.15);
+  color: #fca5a5;
+}
+
+/* Getting-started card on My Files for users with no notes yet. */
+.welcome-card {
+  margin-bottom: 1rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--edura-border);
+  border-left: 4px solid var(--edura-primary);
+  border-radius: var(--edura-radius-lg);
+  background: var(--edura-card-bg);
+}
+
+.welcome-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.welcome-card-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--edura-text);
+}
+
+.welcome-card-dismiss {
+  color: var(--edura-text-muted);
+  text-decoration: none;
+}
+
+.welcome-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem 1.5rem;
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.welcome-steps li a {
+  display: block;
+  font-weight: 600;
+  color: var(--edura-primary-text);
+}
+
+.welcome-steps li span {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--edura-text-muted);
+}
+
+@media (max-width: 767px) {
+  .welcome-steps {
+    grid-template-columns: 1fr;
   }
 }
