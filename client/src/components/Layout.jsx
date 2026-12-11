@@ -91,35 +91,24 @@ export default function Layout({ children }) {
           </Link>
           <button
             type="button"
-            className="edura-dark-toggle ms-auto me-3 d-lg-none"
+            className="edura-dark-toggle ms-auto d-lg-none"
             onClick={() => setDark((value) => !value)}
             title={dark ? 'Switch to light mode' : 'Switch to dark mode'}
             aria-label="Toggle dark mode"
           >
             {dark ? <SunIcon /> : <MoonIcon />}
           </button>
-          <button
-            className="navbar-toggler"
-            type="button"
-            data-bs-toggle="collapse"
-            data-bs-target="#nav"
-            aria-controls="nav"
-            aria-expanded="false"
-            aria-label="Toggle navigation"
-          >
-            <span className="navbar-toggler-icon" />
-          </button>
+          {/* No hamburger: below lg the bottom tab bar (MobileTabBar) holds the navigation, so this list only shows at lg. */}
           <div className="collapse navbar-collapse" id="nav">
             <ul className="navbar-nav ms-auto align-items-lg-center gap-2">
               {isAuthenticated ? (
                 <>
-                  {/* Below lg the bottom tab bar has My Files, Community and Upload, so the collapsed menu skips them. */}
-                  <li className="nav-item d-none d-lg-block">
+                  <li className="nav-item">
                     <NavLink className="nav-link" to="/dashboard">
                       My Files
                     </NavLink>
                   </li>
-                  <li className="nav-item d-none d-lg-block">
+                  <li className="nav-item">
                     <NavLink className="nav-link" to="/community">
                       Community
                     </NavLink>
@@ -129,44 +118,28 @@ export default function Layout({ children }) {
                       Score Calculator
                     </NavLink>
                   </li>
-                  {/* Below lg the collapsed menu lists the account items; at lg they live in AccountMenu. */}
-                  {user?._id && (
-                    <li className="nav-item d-lg-none">
-                      <NavLink className="nav-link" to={`/profile/${user._id}`}>My profile</NavLink>
-                    </li>
-                  )}
-                  <li className="nav-item d-lg-none">
-                    <button type="button" className="btn btn-link nav-link p-0 text-start" onClick={() => setProfileModalOpen(true)}>Edit profile</button>
-                  </li>
-                  <li className="nav-item d-lg-none">
-                    <NavLink className="nav-link" to="/help">Help</NavLink>
-                  </li>
-                  <li className="nav-item d-none d-lg-block">
+                  <li className="nav-item">
                     <Link className="btn btn-edura btn-sm w-100 d-inline-flex align-items-center justify-content-center gap-1" to={uploadPath}>
                       <Upload size={16} aria-hidden="true" /> Upload
                     </Link>
                   </li>
-                  <li className="nav-item d-none d-lg-flex align-items-center">
+                  <li className="nav-item d-flex align-items-center">
                     <AccountMenu {...accountMenuProps} />
-                  </li>
-                  <li className="nav-item d-lg-none pb-2">
-                    <button type="button" className="btn btn-outline-secondary btn-sm w-100" onClick={handleSignOut}>Sign out</button>
                   </li>
                 </>
               ) : (
                 <>
-                  {/* Below lg the bottom tab bar has Community, Score Calc and Sign in. */}
-                  <li className="nav-item d-none d-lg-block">
+                  <li className="nav-item">
                     <NavLink className="nav-link" to="/community">
                       Community
                     </NavLink>
                   </li>
-                  <li className="nav-item d-none d-lg-block">
+                  <li className="nav-item">
                     <NavLink className="nav-link" to="/score-calculator">
                       Score Calculator
                     </NavLink>
                   </li>
-                  <li className="nav-item d-none d-lg-flex align-items-center gap-1 py-2 py-lg-0 pt-lg-0 mt-lg-0">
+                  <li className="nav-item d-flex align-items-center gap-1">
                     <button
                       type="button"
                       className="edura-dark-toggle"
@@ -177,12 +150,12 @@ export default function Layout({ children }) {
                       {dark ? <SunIcon /> : <MoonIcon />}
                     </button>
                   </li>
-                  <li className="nav-item d-none d-lg-block">
+                  <li className="nav-item">
                     <Link className="btn btn-edura btn-sm w-100" to="/signin">
                       Sign In
                     </Link>
                   </li>
-                  <li className="nav-item py-2 py-lg-0 ms-lg-2">
+                  <li className="nav-item ms-2">
                     <Link className="btn btn-edura btn-sm w-100" to="/signin" state={{ mode: 'signup' }}>
                       Sign Up
                     </Link>

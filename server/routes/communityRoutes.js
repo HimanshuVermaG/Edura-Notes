@@ -130,6 +130,18 @@ router.get('/search', optionalAuthMiddleware, async (req, res) => {
   }
 });
 
+// Topic list sort options; anything else falls back to newest. _id keeps pages stable.
+const TOPIC_NOTE_SORTS = {
+  newest: { createdAt: -1, _id: -1 },
+  oldest: { createdAt: 1, _id: 1 },
+  name: { title: 1, _id: 1 },
+  // shortcut: notes from before view counting have no viewCount and sort after 0-view notes;
+  // backfill viewCount: 0 on old notes if that order among unviewed notes matters.
+  views: { viewCount: -1, createdAt: -1, _id: -1 },
+};
+// Case-insensitive A–Z for the name sort.
+const NAME_COLLATION = { locale: 'en', strength: 2 };
+
 router.get('/:spaceId/notes', optionalAuthMiddleware, async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.spaceId)) {
@@ -149,18 +161,20 @@ router.get('/:spaceId/notes', optionalAuthMiddleware, async (req, res) => {
       ? { communityTopic: { $nin: (space.topics || []).filter((title) => title.toLowerCase() !== 'other') } }
       : { communityTopic: topic };
     const filter = approvedCommunityNoteFilter({ communitySpaceId: space._id, ...topicFilter });
+    const sortKey = Object.hasOwn(TOPIC_NOTE_SORTS, req.query.sort) ? req.query.sort : 'newest';
     const total = await Note.countDocuments(filter);
     const totalPages = Math.ceil(total / limit);
     if (total === 0 || page > totalPages) {
       return res.json({ notes: [], page, limit, total, totalPages });
     }
-    const pageNotes = await Note.find(filter)
+    let pageQuery = Note.find(filter)
       .select(NOTE_CARD_FIELDS)
       .populate('userId', 'name picture')
-      .sort({ createdAt: -1, _id: -1 })
+      .sort(TOPIC_NOTE_SORTS[sortKey])
       .skip((page - 1) * limit)
-      .limit(limit)
-      .lean();
+      .limit(limit);
+    if (sortKey === 'name') pageQuery = pageQuery.collation(NAME_COLLATION);
+    const pageNotes = await pageQuery.lean();
 
     res.json({
       notes: pageNotes.map(toPublicNote),

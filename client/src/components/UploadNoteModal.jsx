@@ -270,7 +270,10 @@ export default function UploadNoteModal({
 
   return (
     <AppModal open={open} onClose={onClose} labelledBy="upload-note-title" busy={submitting} wide onSubmit={handleSubmit}>
-      <h2 id="upload-note-title" className="h5 mb-3">Upload note</h2>
+      <div className="d-flex align-items-start justify-content-between gap-3 mb-3">
+        <h2 id="upload-note-title" className="h5 mb-0">Upload note</h2>
+        <button type="button" className="btn-close" aria-label="Close" disabled={submitting} onClick={onClose} />
+      </div>
       {atStorageLimit && (
         <div className="alert alert-warning py-2 small" role="alert">
           <strong>Storage limit reached.</strong> Delete some files or ask an admin to increase your limit. You can still save Google Drive links.

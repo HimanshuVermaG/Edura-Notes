@@ -11,7 +11,7 @@ export default function AppModal({ open, onClose, labelledBy, busy = false, wide
   useEffect(() => {
     if (!open) return undefined;
     const opener = document.activeElement;
-    const first = dialogRef.current?.querySelector('[autofocus], input:not([type="hidden"]):not([disabled]), select, textarea, button');
+    const first = dialogRef.current?.querySelector('[autofocus], input:not([type="hidden"]):not([disabled]), select, textarea, button:not(.btn-close)');
     first?.focus();
     const onKey = (event) => {
       if (event.key === 'Escape' && !latest.current.busy) latest.current.onClose();

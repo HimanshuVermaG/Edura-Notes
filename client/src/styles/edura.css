@@ -1084,7 +1084,17 @@ textarea:focus-visible,
 .app-modal {
   width: min(100%, 460px);
   max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem); /* phones: 100vh is taller than the visible screen */
   overflow-y: auto;
+}
+
+/* Dialogs use .edura-card for its look; its overflow: hidden and hover lift (declared later) must not apply. */
+.app-modal.edura-card {
+  overflow-y: auto;
+}
+
+.app-modal.edura-card:hover {
+  transform: none;
 }
 
 .app-modal-wide {
@@ -2333,8 +2343,7 @@ body:has(.community-layout) {
 }
 
 .community-section-heading > span,
-.community-section-heading p,
-.community-sort-label {
+.community-section-heading p {
   margin: 0;
   color: var(--edura-text-muted);
   font-size: 0.8rem;

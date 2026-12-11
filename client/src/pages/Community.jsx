@@ -36,6 +36,8 @@ export default function Community() {
   const [feedLoading, setFeedLoading] = useState(false);
   const [feedError, setFeedError] = useState('');
   const [feedRefreshKey, setFeedRefreshKey] = useState(0);
+  // Topic list order; kept while switching topics, like the sort in My Files.
+  const [sort, setSort] = useState('newest');
   const [selectedNote, setSelectedNote] = useState(null);
 
   const spaceId = searchParams.get('space');
@@ -103,7 +105,7 @@ export default function Community() {
     let active = true;
     setFeedLoading(true);
     setFeedError('');
-    api(communityFeedUrl(selectedSubject.id, activeTopic, page, COMMUNITY_PAGE_SIZE))
+    api(communityFeedUrl(selectedSubject.id, activeTopic, page, COMMUNITY_PAGE_SIZE, sort))
       .then((data) => {
         if (!active) return;
         setFeed(data);
@@ -122,7 +124,7 @@ export default function Community() {
         if (active) setFeedLoading(false);
       });
     return () => { active = false; };
-  }, [selectedSubject?.id, activeTopic, page, feedRefreshKey]);
+  }, [selectedSubject?.id, activeTopic, page, sort, feedRefreshKey]);
 
   useEffect(() => {
     if (!noteId) {
@@ -197,6 +199,10 @@ export default function Community() {
   const handleSelectTopic = (topic) => updateUrl({ topic });
 
   const handlePageChange = useCallback((nextPage) => updateUrl({ page: nextPage }), [updateUrl]);
+  const handleSortChange = useCallback((nextSort) => {
+    setSort(nextSort);
+    if (page !== 1) updateUrl({ page: 1 });
+  }, [page, updateUrl]);
 
   const handleSelectNote = useCallback((note) => {
     setSelectedNote(note);
@@ -306,6 +312,8 @@ export default function Community() {
               error={feedError}
               onPageChange={handlePageChange}
               onRefresh={refreshCommunity}
+              sort={sort}
+              onSortChange={handleSortChange}
             />
           )}
         </main>

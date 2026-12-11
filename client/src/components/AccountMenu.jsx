@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CircleHelp, LogOut, Moon, Pencil, Sun, UserRound } from 'lucide-react';
+import { Calculator, CircleHelp, Eraser, LogOut, Moon, Pencil, Sun, UserRound } from 'lucide-react';
+import { clearSiteCache } from '../api/client';
 import { getInitials } from '../utils/avatar';
 
 function Avatar({ user }) {
@@ -41,6 +42,12 @@ export default function AccountMenu({ user, dark, onToggleDark, onEditProfile, o
     action?.();
   };
 
+  const clearCache = () => {
+    if (!window.confirm("Clear cached notes on this device? Notes saved for offline use will be removed. Your files online aren't affected.")) return;
+    close();
+    clearSiteCache();
+  };
+
   return (
     <div ref={wrapRef} className={`account-menu account-menu-${variant}`}>
       <button
@@ -66,6 +73,8 @@ export default function AccountMenu({ user, dark, onToggleDark, onEditProfile, o
           <ul className="account-menu-list">
             <li><button type="button" onClick={run(onEditProfile)}><Pencil size={16} aria-hidden="true" /> Edit profile</button></li>
             {user?._id && <li><Link to={`/profile/${user._id}`} onClick={close}><UserRound size={16} aria-hidden="true" /> My profile</Link></li>}
+            {/* The desktop header has its own Score Calculator link; phones and tablets only have this sheet. */}
+            {variant === 'sheet' && <li><Link to="/score-calculator" onClick={close}><Calculator size={16} aria-hidden="true" /> Score Calculator</Link></li>}
             <li><Link to="/help" onClick={close}><CircleHelp size={16} aria-hidden="true" /> Help</Link></li>
             <li>
               <button type="button" aria-pressed={dark} onClick={onToggleDark}>
@@ -73,6 +82,7 @@ export default function AccountMenu({ user, dark, onToggleDark, onEditProfile, o
                 <span className="account-menu-switch" aria-hidden="true">{dark ? 'On' : 'Off'}</span>
               </button>
             </li>
+            <li><button type="button" onClick={clearCache}><Eraser size={16} aria-hidden="true" /> Clear cache</button></li>
             <li><button type="button" className="account-menu-danger" onClick={run(onSignOut)}><LogOut size={16} aria-hidden="true" /> Sign out</button></li>
           </ul>
         </div>

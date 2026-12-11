@@ -17,6 +17,8 @@ test('Community URLs preserve space and use topic, page, and limit query values'
     communityFeedUrl('space id', 'Topic & Research', 3),
     '/community-spaces/space%20id/notes?topic=Topic+%26+Research&page=3&limit=20',
   );
+  assert.equal(communityFeedUrl('s', 'OS', 1, 20, 'newest'), '/community-spaces/s/notes?topic=OS&page=1&limit=20');
+  assert.equal(communityFeedUrl('s', 'OS', 1, 20, 'name'), '/community-spaces/s/notes?topic=OS&page=1&limit=20&sort=name');
 });
 
 test('topic and page navigation reset or preserve URL state intentionally', () => {

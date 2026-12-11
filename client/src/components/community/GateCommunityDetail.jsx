@@ -4,7 +4,8 @@ import CommunityIcon, { spaceColor } from './CommunityIcon';
 import GateNoteList from './GateNoteList';
 import CommunityNoteSearch from './CommunityNoteSearch';
 import CommunityMoveModal from './CommunityMoveModal';
-import { COMMUNITY_SEARCH_MIN_LENGTH } from '../../utils/communityFeed';
+import SortBySelect from '../SortBySelect';
+import { COMMUNITY_SEARCH_MIN_LENGTH, COMMUNITY_SORT_OPTIONS } from '../../utils/communityFeed';
 import { api } from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 
@@ -28,6 +29,8 @@ export default function GateCommunityDetail({
   error,
   onPageChange,
   onRefresh,
+  sort = 'newest',
+  onSortChange,
 }) {
   const [noteQuery, setNoteQuery] = useState('');
   const searching = noteQuery.trim().length >= COMMUNITY_SEARCH_MIN_LENGTH;
@@ -187,7 +190,7 @@ export default function GateCommunityDetail({
               <h2 id="community-topic-heading">{activeTopic?.title || topic}</h2>
               <p>{totalNotes} {totalNotes === 1 ? 'note' : 'notes'}</p>
             </div>
-            <span className="community-sort-label">Newest first</span>
+            <SortBySelect sortBy={sort} onSortByChange={onSortChange} options={COMMUNITY_SORT_OPTIONS} />
           </div>
           <GateNoteList
             notes={notes}

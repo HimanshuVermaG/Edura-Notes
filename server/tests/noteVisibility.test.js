@@ -1184,3 +1184,26 @@ test('admins can move Community notes to another space or topic and remove them;
   assert.equal(removedNote.deletedAt, null);
   assert.deepEqual(await feedTitles(target._id, '2025'), ['Second']);
 });
+
+test('Community topic lists sort by newest, oldest, name or views; unknown sorts fall back to newest', async () => {
+  const community = { communitySpaceId: space._id, communityTopic: 'General', status: 'approved' };
+  const banana = await makeNote({ ...community, title: 'banana', viewCount: 5 });
+  const apple = await makeNote({ ...community, title: 'Apple', viewCount: 1 });
+  const cherry = await makeNote({ ...community, title: 'cherry', viewCount: 9 });
+  await Note.updateOne({ _id: banana._id }, { $set: { createdAt: new Date('2026-01-01') } }, { timestamps: false });
+  await Note.updateOne({ _id: apple._id }, { $set: { createdAt: new Date('2026-02-01') } }, { timestamps: false });
+  await Note.updateOne({ _id: cherry._id }, { $set: { createdAt: new Date('2026-03-01') } }, { timestamps: false });
+  const titles = async (sort) => {
+    const query = sort ? `&sort=${sort}` : '';
+    const res = await request(app).get(`/api/community-spaces/${space._id}/notes?topic=General&page=1&limit=10${query}`);
+    assert.equal(res.status, 200);
+    return res.body.notes.map((note) => note.title);
+  };
+
+  assert.deepEqual(await titles(), ['cherry', 'Apple', 'banana']);
+  assert.deepEqual(await titles('newest'), ['cherry', 'Apple', 'banana']);
+  assert.deepEqual(await titles('oldest'), ['banana', 'Apple', 'cherry']);
+  assert.deepEqual(await titles('name'), ['Apple', 'banana', 'cherry']);
+  assert.deepEqual(await titles('views'), ['cherry', 'banana', 'Apple']);
+  assert.deepEqual(await titles('bogus'), ['cherry', 'Apple', 'banana']);
+});

@@ -1,7 +1,16 @@
 export const COMMUNITY_PAGE_SIZE = 20;
 
-export function communityFeedUrl(spaceId, topic, page, limit = COMMUNITY_PAGE_SIZE) {
+// Topic list order; "newest" is the server default, so it is left out of the URL.
+export const COMMUNITY_SORT_OPTIONS = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'name', label: 'Name (A–Z)' },
+  { value: 'views', label: 'Most viewed' },
+];
+
+export function communityFeedUrl(spaceId, topic, page, limit = COMMUNITY_PAGE_SIZE, sort = 'newest') {
   const params = new URLSearchParams({ topic, page: String(page), limit: String(limit) });
+  if (sort && sort !== 'newest') params.set('sort', sort);
   return `/community-spaces/${encodeURIComponent(spaceId)}/notes?${params}`;
 }
 

@@ -238,6 +238,20 @@ export async function clearBlobCache() {
     // IndexedDB unavailable — memCache.clear() above still covers this tab
   }
 }
+
+// Account menu "Clear cache": removes every note file this site stored on the device
+// (opened, prefetched and saved-offline copies) and the offline app shell, then reloads.
+// localStorage (sign-in, bookmarks, joined spaces, theme) is kept.
+export async function clearSiteCache() {
+  await clearBlobCache();
+  try {
+    const keys = 'caches' in window ? await caches.keys() : [];
+    await Promise.all(keys.filter((key) => key.startsWith('edura-')).map((key) => caches.delete(key)));
+  } catch {
+    // Cache Storage unavailable (e.g. private mode); the note files are already gone
+  }
+  window.location.reload();
+}
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Public file URLs go out without the token: their route ignores it, and Vercel's CDN
